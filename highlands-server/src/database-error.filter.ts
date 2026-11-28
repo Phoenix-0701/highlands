@@ -7,7 +7,7 @@ export class DatabaseErrorFilter implements ExceptionFilter {
     let status = 400,
       message = 'Không thực hiện được thao tác dữ liệu.';
     const number = error.errno;
-    if (number >= 51000 && number < 52000) {
+    if (number === 1644 || (number >= 51000 && number < 52000)) {
       message = error.message;
       if ([51018, 51126].includes(number)) status = 404;
       if ([51005, 51017, 51020, 51021, 51108, 51111].includes(number))

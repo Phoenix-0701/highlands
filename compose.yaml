@@ -5,10 +5,10 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run npm run setup first}
       MYSQL_ROOT_HOST: "%"
-      MYSQL_DATABASE: HighlandsCoffeeDB
+      MYSQL_DATABASE: Highland_coffee
       TZ: Asia/Ho_Chi_Minh
     ports:
-      - "127.0.0.1:${DB_PORT:-3306}:3306"
+      - "127.0.0.1:${DB_PORT:-3307}:3306"
     volumes:
       - highlands-mysql:/var/lib/mysql
     healthcheck:

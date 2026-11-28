@@ -1,5 +1,5 @@
 export type Category = { Ma_danh_muc: string; Ten_danh_muc: string };
-export type Price = { Ma_size: string; Gia_ban: number };
+export type Price = { Ma_size: string; Ten_size?: string; Gia_ban: number };
 export type Product = {
   Ma_SP: string;
   Ten_SP: string;
@@ -35,6 +35,8 @@ export type Lookups = {
   vouchers: Voucher[];
 };
 export type Order = {
+  Ma_KH: number;
+  Ma_PT: number | null;
   Ma_HD: string;
   Ngay_tao: string;
   Ten_KH: string;
@@ -77,6 +79,7 @@ export const money = (n: number) =>
 export const date = (s: string) =>
   new Intl.DateTimeFormat("vi-VN", { timeZone: "UTC" }).format(new Date(s));
 export const labels: Record<string, string> = {
+  GIO_HANG: "Giỏ hàng",
   CHO_POS_XAC_NHAN: "Chờ xác nhận",
   DANG_CHUAN_BI: "Đang chuẩn bị",
   HOAN_TAT: "Hoàn tất",

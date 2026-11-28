@@ -31,15 +31,15 @@ if (
     previous.match(new RegExp(`^${key}=(.*)$`, "m"))?.[1].trim() || fallback;
   fs.writeFileSync(
     env,
-    `DB_ENGINE=mysql\nMYSQL_ROOT_PASSWORD=${password()}\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_NAME=HighlandsCoffeeDB\nDB_USER=highlands_app\nDB_PASSWORD=${password()}\nPORT=${value("PORT", "3001")}\nFRONTEND_ORIGIN=${value("FRONTEND_ORIGIN", "http://localhost:3000")}\nBACKEND_URL=${value("BACKEND_URL", "http://127.0.0.1:3001")}\n`,
+    `DB_ENGINE=mysql\nMYSQL_ROOT_PASSWORD=${password()}\nDB_HOST=127.0.0.1\nDB_PORT=3307\nDB_NAME=Highland_coffee\nDB_USER=highlands_app\nDB_PASSWORD=${password()}\nPORT=${value("PORT", "3001")}\nFRONTEND_ORIGIN=${value("FRONTEND_ORIGIN", "http://localhost:3000")}\nBACKEND_URL=${value("BACKEND_URL", "http://127.0.0.1:3001")}\n`,
   );
   console.log(
-    "Đã sao lưu cấu hình SQL Server và chuyển .env sang MySQL, cổng 3306.",
+    "Đã sao lưu cấu hình SQL Server và chuyển .env sang MySQL, cổng 3307.",
   );
 } else if (!fs.existsSync(env)) {
   fs.writeFileSync(
     env,
-    `DB_ENGINE=mysql\nMYSQL_ROOT_PASSWORD=${password()}\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_NAME=HighlandsCoffeeDB\nDB_USER=highlands_app\nDB_PASSWORD=${password()}\nPORT=3001\nFRONTEND_ORIGIN=http://localhost:3000\nBACKEND_URL=http://127.0.0.1:3001\n`,
+    `DB_ENGINE=mysql\nMYSQL_ROOT_PASSWORD=${password()}\nDB_HOST=127.0.0.1\nDB_PORT=3307\nDB_NAME=Highland_coffee\nDB_USER=highlands_app\nDB_PASSWORD=${password()}\nPORT=3001\nFRONTEND_ORIGIN=http://localhost:3000\nBACKEND_URL=http://127.0.0.1:3001\n`,
     { flag: "wx" },
   );
   console.log("Đã tạo cấu hình MySQL với hai mật khẩu riêng.");
@@ -51,5 +51,5 @@ if (!fs.existsSync(client))
     flag: "wx",
   });
 console.log(
-  "Cấu hình sẵn sàng: db:up rồi db:init (DB mới) hoặc db:migrate (dữ liệu SQL Server đã sao lưu).",
+  "Cấu hình sẵn sàng: db:up rồi db:import-demo (chỉ DB mới); DB hiện có dùng db:check.",
 );

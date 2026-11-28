@@ -27,7 +27,7 @@ export class DatabaseService implements OnApplicationShutdown {
     this.connectionPool ??= createPool({
       host: process.env.DB_HOST ?? '127.0.0.1',
       port: Number(process.env.DB_PORT ?? 3306),
-      database: process.env.DB_NAME ?? 'HighlandsCoffeeDB',
+      database: process.env.DB_NAME ?? 'Highland_coffee',
       user: process.env.DB_USER ?? 'highlands_app',
       password: process.env.DB_PASSWORD,
       charset: 'utf8mb4_0900_ai_ci',
@@ -56,7 +56,7 @@ export class DatabaseService implements OnApplicationShutdown {
     name: string,
     params: unknown[] = [],
   ): Promise<Record<string, unknown>[]> {
-    if (!/^sp_[A-Za-z0-9_]+$/.test(name))
+    if (!/^sp_[A-Za-z0-9_]+$/i.test(name))
       throw new Error('Tên thủ tục không hợp lệ.');
     try {
       const [sets] = await this.pool().query(

@@ -14,7 +14,7 @@ export function Loyalty({
   lookups: Lookups;
   onChanged: (m: string) => void;
 }) {
-  const [customer, setCustomer] = useState("KH01"),
+  const [customer, setCustomer] = useState("1"),
     [data, setData] = useState<LoyaltyData>({ vouchers: [], history: [] });
   const [pending, setPending] = useState<Voucher | null>(null),
     [busy, setBusy] = useState(false),
@@ -24,9 +24,14 @@ export function Loyalty({
   useEffect(() => {
     let active = true;
     if (connected) {
-      setLoading(true);
-      setData({ vouchers: [], history: [] });
-      api<LoyaltyData>(`loyalty/${encodeURIComponent(customer)}`)
+      Promise.resolve()
+        .then(() => {
+          if (active) {
+            setLoading(true);
+            setData({ vouchers: [], history: [] });
+          }
+          return api<LoyaltyData>(`loyalty/${encodeURIComponent(customer)}`);
+        })
         .then((x) => {
           if (active) setData(x);
         })

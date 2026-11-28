@@ -5,16 +5,17 @@
     "setup": "node scripts/setup.mjs",
     "db:up": "node scripts/docker.mjs compose up -d --wait mysql",
     "db:down": "node scripts/docker.mjs compose down",
-    "db:init": "node scripts/database.mjs init",
-    "db:migrate": "node scripts/database.mjs migrate",
+    "db:init": "node scripts/import-demo.mjs",
     "db:update": "node scripts/database.mjs update",
-    "db:check": "node scripts/database.mjs check",
-    "test:db:fresh": "node docs/testing/check-fresh-database.mjs",
-    "test:migration": "node docs/testing/check-migration.mjs",
-    "test:integration": "node docs/testing/check-integration.mjs",
+    "db:check": "node docs/testing/check-demo.mjs",
+    "test:db:fresh": "node docs/testing/check-demo.mjs --fresh",
+    "test:integration": "node docs/testing/check-api.mjs",
     "dev": "node scripts/dev.mjs",
     "build": "npm --prefix highlands-server run build && npm --prefix highlands-client run build",
-    "test": "npm --prefix highlands-server test -- --runInBand"
+    "test": "npm --prefix highlands-server test -- --runInBand",
+    "db:import-demo": "node scripts/import-demo.mjs"
   },
-  "engines": { "node": ">=24" }
+  "engines": {
+    "node": ">=24"
+  }
 }

@@ -1,8 +1,8 @@
 ﻿"use client";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, initialLookups, Lookups, money, Product } from "./lib";
-import { Badge, Empty, Icon, Modal, Stat } from "./components/ui";
-import { ProductForm } from "./components/product-form";
+import { Badge, Empty, Icon, Stat } from "./components/ui";
+
 import { Reports } from "./components/reports";
 import { Orders } from "./components/orders";
 import { Loyalty } from "./components/loyalty";
@@ -23,7 +23,6 @@ export default function Home() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [products, setProducts] = useState<Product[]>([]);
   const [query, setQuery] = useState("");
@@ -36,9 +35,6 @@ export default function Home() {
     minPrice: "",
     maxPrice: "",
   });
-  const [editing, setEditing] = useState<Product | "new" | null>(null);
-  const [deleting, setDeleting] = useState<Product | null>(null);
-  const [deleteError, setDeleteError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(async () => {
     setLoading(true);
@@ -66,7 +62,13 @@ export default function Home() {
     }
   }, [query]);
   useEffect(() => {
-    void load();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load, refresh]);
   useEffect(() => {
     if (notice) {
@@ -93,22 +95,6 @@ export default function Home() {
   function changed(message: string) {
     setNotice(message);
     setRefresh((x) => x + 1);
-  }
-  async function remove() {
-    if (!deleting) return;
-    setBusy(true);
-    setDeleteError("");
-    try {
-      const r = await api<{ message: string }>(`products/${deleting.Ma_SP}`, {
-        method: "DELETE",
-      });
-      setDeleting(null);
-      changed(r.message);
-    } catch (e) {
-      setDeleteError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
   }
   return (
     <div className="app-shell">
@@ -195,16 +181,6 @@ export default function Home() {
                 <Icon name="refresh" />
                 Làm mới
               </button>
-              {tab === "menu" && (
-                <button
-                  className="button primary"
-                  disabled={!connected}
-                  onClick={() => setEditing("new")}
-                >
-                  <Icon name="plus" />
-                  Thêm sản phẩm
-                </button>
-              )}
             </div>
           </div>
           {notice && (
@@ -223,8 +199,7 @@ export default function Home() {
                 <p>{error}</p>
                 {!connected && (
                   <p className="setup-command">
-                    npm run setup → npm run db:up → npm run db:init → npm run
-                    dev
+                    npm run db:import-demo → npm run dev
                   </p>
                 )}
               </div>
@@ -432,7 +407,7 @@ export default function Home() {
                               {p.Bang_gia.length ? (
                                 p.Bang_gia.map((s) => (
                                   <span
-                                    key={s.Ma_size}
+                                    key={s.Ten_size ?? s.Ma_size}
                                     title={money(s.Gia_ban)}
                                   >
                                     {s.Ma_size}
@@ -449,27 +424,12 @@ export default function Home() {
                             <Badge value={p.Trang_thai} />
                           </td>
                           <td>
-                            <div className="row-actions">
-                              <button
-                                className="icon-button"
-                                aria-label={`Sửa ${p.Ten_SP}`}
-                                title={`Sửa ${p.Ten_SP}`}
-                                onClick={() => setEditing(p)}
-                              >
-                                <Icon name="edit" size={17} />
-                              </button>
-                              <button
-                                className="icon-button danger-icon"
-                                aria-label={`Xóa ${p.Ten_SP}`}
-                                title={`Xóa ${p.Ten_SP}`}
-                                onClick={() => {
-                                  setDeleteError("");
-                                  setDeleting(p);
-                                }}
-                              >
-                                <Icon name="trash" size={17} />
-                              </button>
-                            </div>
+                            <button
+                              className="text-button"
+                              onClick={() => setTab("orders")}
+                            >
+                              Mở giỏ hàng
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -530,63 +490,6 @@ export default function Home() {
           <span>Bài tập lớn 2 · Hệ cơ sở dữ liệu</span>
         </footer>
       </div>
-      {editing && (
-        <ProductForm
-          item={editing === "new" ? null : editing}
-          lookups={lookups}
-          onClose={() => setEditing(null)}
-          onSaved={(message) => {
-            setEditing(null);
-            changed(message);
-          }}
-        />
-      )}
-      {deleting && (
-        <Modal
-          title="Xóa sản phẩm"
-          onClose={() => {
-            if (!busy) setDeleting(null);
-          }}
-        >
-          <div className="modal-content">
-            <p>
-              Bạn muốn xóa <strong>{deleting.Ten_SP}</strong> ({deleting.Ma_SP}
-              )?
-            </p>
-            <p className="subtle">
-              Chỉ xóa được sản phẩm chưa có hóa đơn. Với sản phẩm đã bán, hãy
-              chuyển trạng thái sang “Ngừng kinh doanh”.
-            </p>
-            {deleting.So_hoa_don > 0 && (
-              <div className="inline-warning">
-                Sản phẩm hiện xuất hiện trong {deleting.So_hoa_don} hóa đơn. Cơ
-                sở dữ liệu sẽ từ chối xóa để giữ lịch sử.
-              </div>
-            )}
-            {deleteError && (
-              <div className="inline-warning" role="alert">
-                {deleteError}
-              </div>
-            )}
-          </div>
-          <div className="modal-footer">
-            <button
-              className="button secondary"
-              disabled={busy}
-              onClick={() => setDeleting(null)}
-            >
-              Quay lại
-            </button>
-            <button
-              className="button danger"
-              disabled={busy}
-              onClick={() => void remove()}
-            >
-              {busy ? "Đang xử lý..." : "Xóa sản phẩm"}
-            </button>
-          </div>
-        </Modal>
-      )}
     </div>
   );
 }

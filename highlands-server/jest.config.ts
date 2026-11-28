@@ -13,14 +13,11 @@ const paths = tsconfig?.compilerOptions?.paths ?? {};
 const config: Config = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   rootDir: '.',
-  roots: ['<rootDir>/src', '<rootDir>/../docs/testing/unit'],
+  roots: ['<rootDir>/src'],
   moduleDirectories: ['node_modules', '<rootDir>/node_modules'],
   testRegex: '.*\\.spec\\.ts$',
   transform: {
-    '^.+\\.(t|j)s$': [
-      'ts-jest',
-      { tsconfig: '<rootDir>/../docs/testing/tsconfig.json' },
-    ],
+    '^.+\\.(t|j)s$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.json' }],
   },
   moduleNameMapper: pathsToModuleNameMapper(paths, { prefix: '<rootDir>/' }),
   collectCoverageFrom: [
