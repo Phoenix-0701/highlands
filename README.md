@@ -1,59 +1,77 @@
-﻿# Highlands Coffee – Assignment 2
+# Highlands Coffee — Web khách hàng BTL2
 
-Ứng dụng Next.js + NestJS kết nối **MySQL 8.4**, database **Highland_coffee** theo `database/demo.sql`.
+Next.js + NestJS + MySQL 8.4. Database `Highland_coffee`, cổng Docker mặc định 3307. Toàn bộ SQL nằm trong `database/demo.sql`: bản `demo_final.sql` đã chốt và procedure `SP_AppChuyenTrangThai` (18 bảng, 9 procedure, 2 function, 15 trigger). Không có đăng nhập thật: bộ chọn khách chỉ dùng cho demo trên localhost.
 
-## Chạy dự án
+## 1. Cập nhật trên máy đang chạy bản cũ (không reset dữ liệu)
+
+1. Sao lưu database bằng Workbench (Structure and Data, procedures/functions, triggers) và sao lưu thư mục dự án nếu cần. Dừng terminal `npm run dev` bằng Ctrl+C, giữ Docker chạy.
+2. Giải nén ZIP vào thư mục cha của `highlands-main`, chọn Replace/ghi đè. Nếu thư mục của bạn tên khác, chép **nội dung** bên trong `highlands-main` vào thư mục đó, không tạo một thư mục lồng thêm. Giữ nguyên `.env`, `.env.local`, `node_modules`, Docker volume; ZIP không chứa các file này. Nếu chép đè lên bản cũ, xóa hai file SQL phụ `database/app-support.sql` và `database/customer-web-update.sql` vì bản mới không dùng chúng. Các component giao diện cũ vẫn có thể tồn tại, nhưng trang mới không sử dụng chúng (trừ `ui.tsx`).
+3. Mở terminal tại thư mục gốc (có `package.json` và `compose.yaml`). Nếu máy đã cài dependencies và chạy được web cũ thì không cần cài lại. Chạy:
 
 ```powershell
+npm run db:update
+npm run dev
+```
+
+`db:update` đọc trực tiếp `database/demo.sql`, chỉ lấy DROP/CREATE của 6 đối tượng: `SP_XemVoucherCoTheDung`, `FN_DemVoucherKhaDung`, `FN_TongChiTieuKhachHang`, `TRG_HoaDon_Before_insert`, `TRG_HoaDon_Before_delete`, `SP_AppChuyenTrangThai`, rồi cấp quyền cho tài khoản trong `.env`. Các routine/trigger khác không được cập nhật bởi lệnh này. Không chạy INSERT seed, DROP DATABASE hay DROP TABLE. Các câu DDL MySQL tự commit; nếu gặp lỗi, đọc thông báo và xử lý trước khi khởi động web. Không chạy đồng thời web khi update.
+
+Mở http://localhost:3000 và F5 nếu thấy giao diện cũ. API health: http://127.0.0.1:3001/api/health.
+
+## 2. Chạy trên máy mới / database sạch
+
+Dùng Node theo yêu cầu package gốc (>=24) và Docker Desktop. Nếu chuyển thư mục mới nhưng muốn giữ database cũ, copy `.env` ở thư mục gốc cũ trước khi chạy setup, cài dependencies nếu cần, Start container MySQL cũ trong Docker Desktop (không chạy db:up tạo container khác), rồi dùng db:update, db:check và chạy web. Chỉ trên máy mới / DB sạch:
+
+```powershell
+npm --prefix highlands-server ci
+npm --prefix highlands-client ci
 npm run setup
 npm run db:up
-# Chỉ chạy khi Highland_coffee chưa có bảng:
 npm run db:import-demo
 npm run dev
 ```
 
-Truy cập http://localhost:3000. Backend: http://127.0.0.1:3001/api/health.
-Database đã được nhập trên máy này; không cần nhập lại.
+`db:import-demo` từ chối nếu schema `Highland_coffee` đã có bảng. Để reset về seed phải backup trước, dừng web, xóa schema có chủ đích trong Workbench rồi import. Không chạy `docker compose down -v` nếu muốn giữ dữ liệu. Không đưa `.env` lên Git.
 
-MySQL Docker dùng **127.0.0.1:3307** vì cổng 3306 đang có dịch vụ MySQL84 trên Windows. Trong Workbench, chọn Standard TCP/IP, host 127.0.0.1, port 3307, username root, mật khẩu MYSQL_ROOT_PASSWORD trong `.env`, schema Highland_coffee. Tài khoản ứng dụng là DB_USER/DB_PASSWORD trong `.env`, chỉ được đọc và gọi các routine cần thiết.
+## 3. Website mới
 
-```powershell
-node scripts/docker.mjs compose exec mysql mysql -u root -p
-```
+- Khách mặc định: Ma_KH=8 nếu có, nếu không dùng khách đầu tiên. Chọn khách bằng dropdown tên và mã khách; đổi khách là tải ngữ cảnh mới.
+- Chi nhánh mặc định Ma_CN=1 (Highlands Hóc Môn), không có màn hình chọn chi nhánh. Khi thêm món, backend tìm giỏ `GIO_HANG` của khách tại chi nhánh 1; nếu nhiều giỏ từ dữ liệu cũ thì chọn mã lớn nhất, nếu chưa có thì INSERT header. Giỏ khác chi nhánh vẫn xem được trong lịch sử, không tự chuyển chi nhánh.
+- Thực đơn: chỉ món đang bán, lọc danh mục/tìm tên, chọn size/nóng-đá/topping (nước), số lượng/ghi chú. Bánh không có size/topping. Số lượng topping tính trên mỗi ly. Tạo giỏ + `SP_ThemMon` + thêm topping trên cùng connection/transaction; rollback toàn bộ nếu lỗi, khóa theo khách để tránh hai yêu cầu app tạo hai giỏ.
+- Hóa đơn: danh sách theo khách, chọn hóa đơn, chi tiết lấy từ `SP_XemChiTietGioHang`, tìm/lọc/sắp xếp, sửa/xóa bằng `SP_SuaMon`/`SP_XoaMon`. Giỏ rỗng vẫn tồn tại; chỉ giỏ được sửa. Muốn đổi size/topping: xóa và thêm lại.
+- Voucher: `SP_XemVoucherCoTheDung(Ma_KH,Ma_HD)` trả 2 result set; UI hiển thị tổng sở hữu, chưa dùng còn hạn (function), số đủ điều kiện và danh sách, chọn/bỏ voucher bằng UPDATE `Ma_VCCN`. Giá trị hiển thị lấy từ DB, kể cả tự bỏ voucher khi tổng tiền giảm.
+- Vùng mô phỏng POS: chọn/lưu PTTT, cập nhật linh hoạt CHO_POS_XAC_NHAN / DANG_CHUAN_BI / HOAN_TAT / DA_HUY bằng `SP_AppChuyenTrangThai`. Không cho quay về GIO_HANG; sau khi gửi không sửa món/voucher/PTTT; hoàn tất hoặc hủy là kết thúc. Giữ nguyên quy tắc BEFORE UPDATE và HSD đã thống nhất, không ép tuần tự trạng thái.
+- Ưu đãi: ví cá nhân, đổi điểm bằng `SP_DoiVoucher`; tài khoản có 2 function, `SP_ThongKeMonDaMua` và lịch sử điểm. Không có trang quản trị hay báo cáo doanh thu ca.
+- Giá, tổng, giảm giá, điểm lấy từ MySQL; không tự ghi giá/điểm dẫn xuất. Không có thanh toán thật, xác thực hoặc phân quyền thật.
+
+## 4. Kiểm tra với Workbench
+
+Kết nối 127.0.0.1:3307, root, mật khẩu `MYSQL_ROOT_PASSWORD` trong `.env`. Mở web và Workbench song song. Chỉ chạy lại SELECT để refresh.
 
 ```sql
 USE Highland_coffee;
-SHOW TABLES;
-SELECT * FROM CHI_TIET_HOA_DON;
+SELECT * FROM HOA_DON WHERE Ma_KH=8 ORDER BY Ma_HD DESC;
+-- Thay 41 bằng mã hóa đơn thực tế đang hiển thị trên web.
+CALL SP_XemChiTietGioHang(8,41);
+SELECT * FROM CHON_TOPPING WHERE Ma_HD=41;
+CALL SP_XemVoucherCoTheDung(8,41);
+SELECT * FROM LICH_SU_DIEM WHERE Ma_HD=41;
+SELECT FN_TongChiTieuKhachHang(8), FN_DemVoucherKhaDung(8);
 ```
 
-## Các màn hình
+Dữ liệu voucher seed có ngày hết hạn cố định. Nếu hết hạn thì UI hiện không có voucher đủ điều kiện là đúng. Đổi điểm lấy voucher nếu khách đủ điểm hoặc chuẩn bị voucher còn hạn trước demo. Định nghĩa function "chưa dùng, còn hạn" không loại voucher đang gắn vào giỏ khác; danh sách đủ điều kiện có loại.
 
-- Thực đơn: tra cứu 23 sản phẩm, lọc danh mục, trạng thái, loại, khoảng giá, sắp xếp. Mã số tự tăng; kích thước lấy từ GIA_SIZE.
-- Hóa đơn & giỏ hàng: chọn đơn, tìm/sắp xếp món; thêm/sửa/xóa bằng SP_ThemMon, SP_SuaMon, SP_XoaMon. Danh sách lấy từ SP_XemChiTietGioHang. Chỉ đơn GIO_HANG được sửa; seed có đơn 41 và 45. Với món nước cần chọn size và Đá/Nóng; bánh không có size.
-- Điểm & voucher: xem lịch sử, gọi SP_DoiVoucher với 2 tham số; mã voucher cá nhân do MySQL tự sinh.
-- Báo cáo: SP_ThongKeMonDaMua theo khách hàng, khoảng ngày, số lượng tối thiểu; FN_DemVoucherKhaDung và FN_TongChiTieuKhachHang hiển thị số voucher còn hạn và chi tiêu toàn bộ lịch sử.
-
-## SQL và lưu trữ
-
-- `database/demo.sql`: bản nguyên gốc file được cung cấp.
-- `database/app-support.sql`: bản sửa hai hàm cursor bị trùng tên biến/cột và thủ tục chuyển trạng thái phục vụ ứng dụng. Chạy sau demo.sql.
-- `npm run db:update`: cập nhật riêng SQL bổ sung và cấp quyền, không nạp lại seed.
-- `docs/DOI_CHIEU_DEMO_BTL2.md`: đối chiếu đề, API, những điểm cần lưu ý.
-- `docs/archive/before-demo/`: code và script trước khi thay đổi.
-- `docs/archive/legacy-sql/`: database cũ để tham khảo, không chạy vào database mới.
-- `docs/archive/private-backups/`: dữ liệu/schema/routine/trigger cũ và cấu hình riêng, được loại khỏi Git.
-
-Database cũ HighlandsCoffeeDB vẫn được giữ nguyên trong cùng Docker volume. Script import từ chối ghi đè nếu Highland_coffee đã có bảng. Sau lỗi nhập, cần kiểm tra schema đang nhập dở; không tự chạy lại hoặc xóa dữ liệu.
-
-## Kiểm thử
+## 5. Kiểm thử
 
 ```powershell
+npm run db:check
+# Sau khi web/backend đang chạy:
+npm run test:integration
+npm run test:controller
+npm run test:sql-update
 npm run build
 npm test
-npm run db:check
-npm run test:db:fresh
-npm run test:integration
 ```
 
-`db:check` chỉ đọc database hiện tại. Hai bài kiểm thử sau tạo database riêng có tên Highland_demo_test_..., rồi dọn database đó. Kiểm thử API chạy backend tạm trên cổng 3101. Các script kiểm thử nằm trong docs/testing.
+Hai lệnh kiểm tra đầu chỉ đọc dữ liệu, không thay đổi DB. `db:check` kiểm tra 18 bảng, >=5 dòng, chữ ký procedure voucher, kết quả hai function và hai result set. `test:integration` kiểm tra GET API; `test:controller` chạy logic controller với mock (không dùng MySQL). Xem `docs/KICH_BAN_DEMO.md` để kiểm tra nghiệp vụ có thay đổi dữ liệu và BTL2. Lệnh test:db:fresh không còn được quảng bá vì ZIP ban đầu không chứa script đó.
+
+Bản bàn giao có kiểm tra cú pháp TypeScript và JavaScript, logic controller/transaction bằng mock và lọc câu lệnh cập nhật SQL; chưa build đầy đủ hoặc chạy MySQL thật trong môi trường tạo ZIP. Hãy chạy các bước trên để kiểm chứng trên máy của bạn.

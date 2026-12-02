@@ -1,9 +1,9 @@
-﻿import type { Metadata } from "next";
+import type { Metadata } from "next";
 import "./globals.css";
 export const metadata: Metadata = {
-  title: "Highlands Coffee · Quản lý vận hành",
+  title: "Highlands Coffee · Đặt món & tích điểm",
   description:
-    "Quản lý thực đơn, hóa đơn và điểm thưởng Highlands Coffee. BTL2 Nhóm 1.",
+    "Đặt món, hóa đơn và điểm thưởng Highlands Coffee. BTL2 Nhóm 1.",
 };
 export default function RootLayout({
   children,

@@ -933,6 +933,11 @@ FOR EACH ROW
 BEGIN
     DECLARE v_trang_thai_cn VARCHAR(50);
 
+    IF NEW.Trang_thai <> 'GIO_HANG' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Hoa don moi phai o trang thai GIO_HANG';
+    END IF;
+
     SELECT Trang_thai INTO v_trang_thai_cn
     FROM CHI_NHANH WHERE Ma_CN = NEW.Ma_CN;
 
@@ -945,6 +950,16 @@ BEGIN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Chi nhanh khong mo cua, khong the tao hoa don';
     END IF;
+END$$
+
+-- Không xóa vật lý hóa đơn; sử dụng trạng thái DA_HUY.
+DROP TRIGGER IF EXISTS TRG_HoaDon_Before_delete$$
+CREATE TRIGGER TRG_HoaDon_Before_delete
+BEFORE DELETE ON HOA_DON
+FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000'
+    SET MESSAGE_TEXT = 'Khong duoc xoa hoa don, vui long huy don';
 END$$
 
 
@@ -1025,9 +1040,9 @@ BEGIN
     DECLARE trang_thai 	VARCHAR(30);
     
     DECLARE cur_vccn CURSOR FOR
-		SELECT 	HSD, Trang_thai
-		FROM 	VOUCHER_CA_NHAN 
-		WHERE 	Ma_KH = f_ma_kh;
+		SELECT 	vc.HSD, vc.Trang_thai
+		FROM 	VOUCHER_CA_NHAN vc
+		WHERE 	vc.Ma_KH = f_ma_kh;
 	
     DECLARE CONTINUE HANDLER FOR NOT FOUND 
 		SET flag = 1;
@@ -1069,8 +1084,8 @@ BEGIN
     DECLARE trang_thai 	VARCHAR(30);
     
     DECLARE cur_hd CURSOR FOR
-		SELECT Tong_tien, So_tien_giam, Trang_thai 
-        FROM HOA_DON WHERE Ma_KH = f_ma_kh;
+		SELECT hd.Tong_tien, hd.So_tien_giam, hd.Trang_thai
+        FROM HOA_DON hd WHERE hd.Ma_KH = f_ma_kh;
 	
     DECLARE CONTINUE HANDLER FOR NOT FOUND
 		SET flag = 1;
@@ -1106,35 +1121,76 @@ END$$
 DROP PROCEDURE IF EXISTS SP_XemVoucherCoTheDung$$
 CREATE PROCEDURE SP_XemVoucherCoTheDung(
     IN p_ma_kh INT,
-    IN p_tong_tien DECIMAL(12,2)
+    IN p_ma_hd INT
 )
 BEGIN
+    DECLARE v_tong_tien DECIMAL(12,2);
+
     -- Kiem tra tham so
-    IF p_ma_kh IS NULL OR p_tong_tien IS NULL OR p_tong_tien < 0 THEN
+    IF p_ma_kh IS NULL OR p_ma_hd IS NULL THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Thong tin dau vao khong hop le';
     END IF;
 
-    IF NOT EXISTS (SELECT 1 FROM KHACH_HANG WHERE Ma_KH = p_ma_kh) THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM KHACH_HANG
+        WHERE Ma_KH = p_ma_kh
+    ) THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Khach hang khong ton tai';
     END IF;
 
+    -- Kiem tra hoa don thuoc ve khach hang
+    IF NOT EXISTS (
+        SELECT 1 FROM HOA_DON
+        WHERE Ma_HD = p_ma_hd AND Ma_KH = p_ma_kh
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Hoa don khong ton tai hoac khong thuoc ve khach hang';
+    END IF;
+
+    -- Lay tong tien cua hoa don
+    SELECT Tong_tien INTO v_tong_tien
+    FROM HOA_DON
+    WHERE Ma_HD = p_ma_hd AND Ma_KH = p_ma_kh;
+
     -- Tong so voucher so huu va du dieu kien
-    SELECT (SELECT COUNT(*) FROM VOUCHER_CA_NHAN WHERE Ma_KH = p_ma_kh) AS Tong_voucher_so_huu,
-		   COUNT(*) AS So_voucher_du_dieu_kien
+    SELECT (
+        SELECT COUNT(*)
+        FROM VOUCHER_CA_NHAN
+        WHERE Ma_KH = p_ma_kh
+    ) AS Tong_voucher_so_huu, COUNT(*) AS So_voucher_du_dieu_kien
     FROM VOUCHER_CA_NHAN vc
-    JOIN VOUCHER v
-        ON vc.Ma_Voucher = v.Ma_Voucher
-    WHERE vc.Ma_KH = p_ma_kh AND vc.Trang_thai = 'CHUA_SU_DUNG' AND vc.HSD >= NOW() AND p_tong_tien >= v.Dieu_kien 
-							 AND NOT EXISTS (SELECT 1 FROM HOA_DON hd WHERE hd.Ma_VCCN = vc.Ma_VCCN);
-    
+    JOIN VOUCHER v ON vc.Ma_Voucher = v.Ma_Voucher
+    WHERE vc.Ma_KH = p_ma_kh
+        AND vc.Trang_thai = 'CHUA_SU_DUNG'
+        AND vc.HSD >= NOW()
+        AND v_tong_tien >= v.Dieu_kien
+        AND NOT EXISTS (
+            SELECT 1 FROM HOA_DON hd
+            WHERE hd.Ma_VCCN = vc.Ma_VCCN
+                AND hd.Ma_HD <> p_ma_hd
+        );
+
     -- Danh sach voucher du dieu kien
-    SELECT vc.Ma_VCCN, v.Ten_Voucher, v.Phan_tram_giam, v.Giam_toi_da, v.Dieu_kien, vc.HSD,
-		   LEAST(ROUND(p_tong_tien * v.Phan_tram_giam / 100, 2), v.Giam_toi_da) AS So_tien_giam_du_kien
+    SELECT vc.Ma_VCCN, v.Ten_Voucher,
+        v.Phan_tram_giam, v.Giam_toi_da,
+        v.Dieu_kien, vc.HSD,
+        LEAST(
+            ROUND(v_tong_tien * v.Phan_tram_giam / 100, 2),
+            v.Giam_toi_da
+        ) AS So_tien_giam_du_kien
     FROM VOUCHER_CA_NHAN vc JOIN VOUCHER v ON vc.Ma_Voucher = v.Ma_Voucher
-    WHERE vc.Ma_KH = p_ma_kh AND vc.Trang_thai = 'CHUA_SU_DUNG' AND vc.HSD >= NOW() AND p_tong_tien >= v.Dieu_kien 
-							 AND NOT EXISTS (SELECT 1 FROM HOA_DON hd WHERE hd.Ma_VCCN = vc.Ma_VCCN)
+    WHERE vc.Ma_KH = p_ma_kh
+        AND vc.Trang_thai = 'CHUA_SU_DUNG'
+        AND vc.HSD >= NOW()
+        AND v_tong_tien >= v.Dieu_kien
+        AND NOT EXISTS (
+            SELECT 1 FROM HOA_DON hd
+            WHERE hd.Ma_VCCN = vc.Ma_VCCN
+                AND hd.Ma_HD <> p_ma_hd
+        )
+
     ORDER BY So_tien_giam_du_kien DESC, vc.HSD ASC;
 END$$
 
@@ -1203,6 +1259,19 @@ BEGIN
     HAVING Doanh_thu > 0
        AND (p_doanh_thu_toi_thieu IS NULL OR Doanh_thu >= p_doanh_thu_toi_thieu)
     ORDER BY Doanh_thu DESC, pt.Ten_PT ASC;
+END$$
+
+-- Procedure ho tro mo phong POS tren web
+DROP PROCEDURE IF EXISTS SP_AppChuyenTrangThai$$
+CREATE PROCEDURE SP_AppChuyenTrangThai(IN p_id INT, IN p_status VARCHAR(30), IN p_payment INT)
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM HOA_DON WHERE Ma_HD=p_id) THEN
+ SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Hoa don khong ton tai';
+ END IF;
+ IF p_status NOT IN ('CHO_POS_XAC_NHAN','DANG_CHUAN_BI','HOAN_TAT','DA_HUY') OR p_status IS NULL THEN
+ SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Trang thai khong hop le';
+ END IF;
+ UPDATE HOA_DON SET Ma_PT=COALESCE(p_payment,Ma_PT),Trang_thai=p_status WHERE Ma_HD=p_id;
 END$$
 
 DELIMITER ;

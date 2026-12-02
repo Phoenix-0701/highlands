@@ -1,495 +1,146 @@
-﻿"use client";
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { api, initialLookups, Lookups, money, Product } from "./lib";
-import { Badge, Empty, Icon, Stat } from "./components/ui";
+"use client";
 
-import { Reports } from "./components/reports";
-import { Orders } from "./components/orders";
-import { Loyalty } from "./components/loyalty";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { api, money, labels, type Product } from "./lib";
+import { Icon, Modal } from "./components/ui";
 
-type Tab = "menu" | "orders" | "loyalty" | "reports";
-const titles: Record<Tab, [string, string]> = {
-  menu: ["Thực đơn", "Chăm chút từng món, trọn vẹn từng trải nghiệm."],
-  orders: ["Hóa đơn", "Theo dõi đơn hàng và trạng thái phục vụ tại cửa hàng."],
-  loyalty: ["Điểm & voucher", "Mỗi lần ghé Highlands, thêm một niềm vui."],
-  reports: [
-    "Báo cáo kinh doanh",
-    "Nhìn lại những con số, chuẩn bị cho những ngày tiếp theo.",
-  ],
-};
+type Customer = { Ma_KH: string; Ho: string; Ten: string; SDT: string; Email: string; Hang_thanh_vien: string; Diem_tich_luy: number };
+type CatalogVoucher = { Ma_Voucher: string; Ten_Voucher: string; Diem_doi: number; Phan_tram_giam: number; Giam_toi_da: number; Dieu_kien: number; Tgian_hieu_luc: number };
+type Lookups = { customers: Customer[]; categories: { Ma_danh_muc: string; Ten_danh_muc: string }[]; branches: { Ma_CN: string; Ten_CN: string }[]; payments: { Ma_PT: string; Ten_PT: string }[]; toppings: { Ma_topping: string; Ten_topping: string; Don_gia: number }[]; vouchers: CatalogVoucher[] };
+type Order = { Ma_HD: number; Ma_CN: number; Ma_KH: number; Ngay_tao: string; Trang_thai: string; Tong_tien: number; So_tien_giam: number; Thanh_tien: number; Ma_VCCN: number | null; Ten_Voucher: string | null; Ma_PT: number | null; Ten_PT: string | null; Ten_CN: string; So_mon: number; Diem_tich_luy_nhan: number };
+type Item = { Ma_chi_tiet: number; Ten_SP: string; Ten_size: string | null; Dang_mon: string | null; So_luong: number; Don_gia: number; Thanh_tien: number; Ghi_chu: string | null; Danh_sach_topping: string | null };
+type Eligible = { Ma_VCCN: number; Ten_Voucher: string; Dieu_kien: number; Giam_toi_da: number; Phan_tram_giam: number; HSD: string; So_tien_giam_du_kien: number };
+type VoucherOptions = { Tong_voucher_so_huu: number; So_voucher_du_dieu_kien: number; available: number; selected: number | null; vouchers: Eligible[] };
+type Loyalty = { vouchers: { Ma_VCCN: number; Ten_Voucher: string; HSD: string; Trang_thai: string }[]; history: { Ma_LS: number; Thoi_gian: string; Noi_dung: string; Diem_thay_doi: number }[] };
+type Summary = { spending: number; vouchers: number };
+type Purchase = { Ma_SP: number; Ten_SP: string; Tong_so_luong_mua: number; So_hoa_don: number; Tong_tien_mua: number; Lan_mua_gan_nhat: string };
+type Tab = "menu" | "orders" | "loyalty" | "account";
+const tabs: { id: Tab; name: string; icon: string }[] = [{id:"menu",name:"Thực đơn",icon:"coffee"},{id:"orders",name:"Hóa đơn",icon:"orders"},{id:"loyalty",name:"Ưu đãi",icon:"loyalty"},{id:"account",name:"Tài khoản",icon:"reports"}];
+const fullname = (c: Customer) => `${c.Ho} ${c.Ten}`;
+const normalize = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi,"d").toLowerCase();
+const displayDate = (s: string) => { const [y,m,d] = s.slice(0,10).split("-"); return `${d}/${m}/${y}`; };
+const json = (method: string, value: object): RequestInit => ({method, body: JSON.stringify(value)});
+const err = (e: unknown) => e instanceof Error ? e.message : String(e);
+const terminal = (status: string) => status === "HOAN_TAT" || status === "DA_HUY";
+const cart = (o: Order) => o.Trang_thai === "GIO_HANG";
+function Status({value}:{value:string}) { return <span className={`status ${value === "HOAN_TAT" || value === "CHUA_SU_DUNG" ? "good" : value === "DA_HUY" || value === "HET_HAN" ? "muted" : "pending"}`}>{labels[value] ?? value}</span>; }
+function Empty({children}:{children:ReactNode}) { return <div className="empty-state"><Icon name="coffee" size={30}/><p>{children}</p></div>; }
+function Button({children,onClick,disabled=false,kind="primary"}:{children:ReactNode;onClick:()=>void;disabled?:boolean;kind?:string}) { return <button type="button" className={`btn ${kind}`} onClick={onClick} disabled={disabled}>{children}</button>; }
+function Field({label,children}:{label:string;children:ReactNode}) { return <label className="field"><span>{label}</span>{children}</label>; }
+function Notice({message,error=false}:{message:string;error?:boolean}) { return message ? <div className={`notice ${error?"error":"success"}`} role={error?"alert":"status"}>{message}</div> : null; }
+
 export default function Home() {
-  const [tab, setTab] = useState<Tab>("menu");
-  const [lookups, setLookups] = useState<Lookups>(initialLookups);
-  const [connected, setConnected] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState({
-    search: "",
-    category: "",
-    type: "",
-    status: "",
-    sort: "TEN_ASC",
-    minPrice: "",
-    maxPrice: "",
-  });
-  const [refresh, setRefresh] = useState(0);
+  const [data,setData] = useState<Lookups|null>(null), [customer,setCustomer] = useState(""), [error,setError] = useState(""), [loading,setLoading] = useState(true), [busy,setBusy] = useState(false);
   const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      try {
-        await api("health");
-        setConnected(true);
-      } catch (e) {
-        setConnected(false);
-        throw e;
-      }
-      const [info, items] = await Promise.all([
-        api<Lookups>("lookups"),
-        api<Product[]>(`products?${query}`),
-      ]);
-      setLookups(info);
-      setProducts(items);
-      setConnected(true);
-    } catch (e) {
-      setProducts([]);
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [query]);
-  useEffect(() => {
-    let active = true;
-    void Promise.resolve().then(() => {
-      if (active) return load();
-    });
-    return () => {
-      active = false;
-    };
-  }, [load, refresh]);
-  useEffect(() => {
-    if (notice) {
-      const timer = setTimeout(() => setNotice(""), 6000);
-      return () => clearTimeout(timer);
-    }
-  }, [notice]);
-  function change(field: keyof typeof filters, value: string) {
-    setFilters((prev) => ({ ...prev, [field]: value }));
+    const l = await api<Lookups>("lookups");
+    setData(l);
+    setCustomer(old => l.customers.some(c=>c.Ma_KH===old) ? old : l.customers.find(c=>c.Ma_KH==="8")?.Ma_KH ?? l.customers[0]?.Ma_KH ?? "");
+  }, []);
+  const boot = useCallback(async () => {setLoading(true);setError("");try{await api("health");await load();}catch(e){setError(err(e));}finally{setLoading(false);}},[load]);
+  useEffect(()=>{void boot();},[boot]);
+  const active = data?.customers.find(c=>c.Ma_KH===customer);
+  return <>
+    <header className="header"><div className="header-inner">
+      <div className="brand"><div className="brand-mark"><Icon name="coffee" size={28}/></div><div><strong>HIGHLANDS COFFEE</strong><span>ĐẶT MÓN & TÍCH ĐIỂM</span></div></div>
+      {active && <div className="customer-picker"><span className="customer-caption">Khách hàng</span><div className="customer-controls"><select aria-label="Chọn khách hàng" value={customer} onChange={e=>setCustomer(e.target.value)} disabled={busy}>{data?.customers.map(c=><option key={c.Ma_KH} value={c.Ma_KH}>{fullname(c)} · #{c.Ma_KH}</option>)}</select></div></div>}
+    </div></header>
+    <main className="shell">
+      {loading && !data ? <Empty>Đang kết nối MySQL…</Empty> : !active || !data ? <div className="panel"><Notice error message={error || "Chưa có khách hàng trong cơ sở dữ liệu."}/><Button onClick={()=>void boot()}>Kết nối lại</Button></div> : <Workspace key={active.Ma_KH} customer={active} lookups={data} refreshCustomers={load} busy={busy} setBusy={setBusy}/>}
+    </main>
+    <footer>Highlands Coffee · BTL2 Hệ cơ sở dữ liệu <span>Ứng dụng demo kết nối MySQL, không phải hệ thống bán hàng thật.</span></footer>
+  </>;
+}
+
+function Workspace({customer,lookups,refreshCustomers,busy,setBusy}:{customer:Customer;lookups:Lookups;refreshCustomers:()=>Promise<void>;busy:boolean;setBusy:(b:boolean)=>void}) {
+  const c=customer.Ma_KH;
+  const [tab,setTab]=useState<Tab>("menu"),[orders,setOrders]=useState<Order[]>([]),[products,setProducts]=useState<Product[]>([]),[loyalty,setLoyalty]=useState<Loyalty|null>(null),[summary,setSummary]=useState<Summary|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState(""),[loading,setLoading]=useState(true),[revision,setRevision]=useState(0),[selected,setSelected]=useState<number|null>(null);
+  const refresh=useCallback(async()=>{
+    const [o,l,s]=await Promise.all([api<Order[]>(`orders?customer=${c}`),api<Loyalty>(`loyalty/${c}`),api<Summary>(`reports/customer?customer=${c}`)]);
+    setOrders(o);setLoyalty(l);setSummary(s);setRevision(v=>v+1);
+  },[c]);
+  const initial=useCallback(async()=>{
+    setLoading(true);setError("");try{const [p]=await Promise.all([api<Product[]>(`products?status=${encodeURIComponent("Đang bán")}`),refresh()]);setProducts(p);}catch(e){setError(err(e));}finally{setLoading(false);}
+  },[refresh]);
+  useEffect(()=>{void initial();},[initial]);
+  async function mutate(action:()=>Promise<{message?:string}>,after?:(result:{message?:string})=>void) {
+    if(busy)return false;
+    setBusy(true);setNotice("");setError("");
+    try{
+      const result=await action();
+      after?.(result);setNotice(result.message??"Đã cập nhật dữ liệu.");
+      try{await Promise.all([refresh(),refreshCustomers()]);}catch(e){setError(`Thao tác đã lưu nhưng chưa tải lại được dữ liệu: ${err(e)}. Hãy nhấn Làm mới, không gửi lại thao tác.`);}
+      return true;
+    }catch(e){setError(err(e));return false;}finally{setBusy(false);}
   }
-  function filter(e: FormEvent) {
-    e.preventDefault();
-    setError("");
-    if (
-      filters.minPrice &&
-      filters.maxPrice &&
-      Number(filters.minPrice) > Number(filters.maxPrice)
-    ) {
-      setError("Giá từ không được lớn hơn giá đến.");
-      return;
-    }
-    setQuery(new URLSearchParams(filters).toString());
-  }
-  function changed(message: string) {
-    setNotice(message);
-    setRefresh((x) => x + 1);
-  }
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-seal">
-            <span>HIGHLANDS</span>
-            <Icon name="coffee" size={29} />
-            <span>COFFEE</span>
-          </div>
-          <div className="brand-caption">GẮN KẾT NIỀM TỰ HÀO VIỆT</div>
-        </div>
-        <div className="workspace-label">KHÔNG GIAN QUẢN LÝ</div>
-        <nav aria-label="Điều hướng chính">
-          {(
-            [
-              ["menu", "Thực đơn"],
-              ["orders", "Hóa đơn"],
-              ["loyalty", "Điểm & voucher"],
-              ["reports", "Báo cáo"],
-            ] as const
-          ).map(([id, text]) => (
-            <button
-              key={id}
-              aria-label={text}
-              aria-current={tab === id ? "page" : undefined}
-              className={`nav-item ${tab === id ? "active" : ""}`}
-              onClick={() => setTab(id)}
-            >
-              <Icon name={id} />
-              <span>{text}</span>
-              {tab === id && <span className="nav-dot" />}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-note">
-          <span className="note-star">✦</span>
-          <p>
-            Từ những hạt cà phê Việt,
-            <br />
-            đến những trải nghiệm tốt hơn.
-          </p>
-          <span>HIGHLANDS OPERATIONS</span>
-        </div>
-        <div className="sidebar-footer">
-          <div className="avatar">N1</div>
-          <div>
-            <strong>Nhóm 1</strong>
-            <span>Hệ cơ sở dữ liệu · BTL2</span>
-          </div>
-        </div>
-      </aside>
-      <div className="main-shell">
-        <header className="topbar">
-          <div className="breadcrumb">
-            Quản lý vận hành <span>/</span>{" "}
-            <strong>{tab === "reports" ? "Báo cáo" : titles[tab][0]}</strong>
-          </div>
-          <div className="topbar-right">
-            <span className={`connection ${connected ? "online" : "offline"}`}>
-              <i />
-              {loading
-                ? "Đang kiểm tra kết nối"
-                : connected
-                  ? "MySQL đã kết nối"
-                  : "Chưa kết nối MySQL"}
-            </span>
-            <div className="top-avatar">N1</div>
-          </div>
-        </header>
-        <main>
-          <div className="page-heading">
-            <div>
-              <div className="eyebrow">HIGHLANDS COFFEE / OPERATIONS</div>
-              <h1>{titles[tab][0]}</h1>
-              <p>{titles[tab][1]}</p>
-            </div>
-            <div className="heading-actions">
-              <button
-                className="button secondary"
-                onClick={() => setRefresh((x) => x + 1)}
-                disabled={loading}
-              >
-                <Icon name="refresh" />
-                Làm mới
-              </button>
-            </div>
-          </div>
-          {notice && (
-            <div className="notice" role="status">
-              <Icon name="check" />
-              {notice}
-              <button onClick={() => setNotice("")} aria-label="Ẩn thông báo">
-                <Icon name="close" size={16} />
-              </button>
-            </div>
-          )}
-          {error && (
-            <div className="error-banner" role="alert">
-              <div>
-                <strong>Chưa thực hiện được thao tác</strong>
-                <p>{error}</p>
-                {!connected && (
-                  <p className="setup-command">
-                    npm run db:import-demo → npm run dev
-                  </p>
-                )}
-              </div>
-              <button onClick={() => setError("")} aria-label="Ẩn lỗi">
-                <Icon name="close" size={18} />
-              </button>
-            </div>
-          )}
-          {tab === "menu" && (
-            <>
-              <div className="stats-grid">
-                <Stat
-                  title="Sản phẩm trong danh sách"
-                  value={connected ? products.length : "—"}
-                  icon="menu"
-                  hint="Thực đơn được chọn"
-                />
-                <Stat
-                  title="Đang phục vụ"
-                  value={
-                    connected
-                      ? products.filter((p) => p.Trang_thai === "Đang bán")
-                          .length
-                      : "—"
-                  }
-                  icon="coffee"
-                  hint="Sẵn sàng cho khách hàng"
-                />
-                <Stat
-                  title="Danh mục thực đơn"
-                  value={connected ? lookups.categories.length : "—"}
-                  icon="loyalty"
-                  hint="Cà phê, trà, bánh và hơn thế"
-                />
-              </div>
-              <section className="panel menu-panel">
-                <div className="section-title">
-                  <div>
-                    <h2>
-                      Danh sách sản phẩm{" "}
-                      <span className="count-pill">{products.length}</span>
-                    </h2>
-                    <p>Quản lý thông tin, giá bán và trạng thái từng món.</p>
-                  </div>
-                  <span className="subtle">Giá niêm yết · VNĐ</span>
-                </div>
-                <form className="filters" onSubmit={filter}>
-                  <div className="filter-main">
-                    <div className="search-field">
-                      <Icon name="search" size={18} />
-                      <input
-                        aria-label="Tìm sản phẩm"
-                        placeholder="Tìm tên hoặc mã sản phẩm..."
-                        value={filters.search}
-                        onChange={(e) => change("search", e.target.value)}
-                      />
-                    </div>
-                    <select
-                      aria-label="Danh mục"
-                      value={filters.category}
-                      onChange={(e) => change("category", e.target.value)}
-                    >
-                      <option value="">Tất cả danh mục</option>
-                      {lookups.categories.map((c) => (
-                        <option key={c.Ma_danh_muc} value={c.Ma_danh_muc}>
-                          {c.Ten_danh_muc}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label="Loại sản phẩm"
-                      value={filters.type}
-                      onChange={(e) => change("type", e.target.value)}
-                    >
-                      <option value="">Tất cả loại món</option>
-                      <option value="MON_NUOC">Món nước</option>
-                      <option value="BANH_NGOT">Bánh ngọt</option>
-                    </select>
-                    <select
-                      aria-label="Sắp xếp"
-                      value={filters.sort}
-                      onChange={(e) => change("sort", e.target.value)}
-                    >
-                      <option value="TEN_ASC">Tên: A → Z</option>
-                      <option value="GIA_ASC">Giá: thấp → cao</option>
-                      <option value="GIA_DESC">Giá: cao → thấp</option>
-                    </select>
-                  </div>
-                  <div className="filter-extra">
-                    <select
-                      aria-label="Trạng thái bán"
-                      value={filters.status}
-                      onChange={(e) => change("status", e.target.value)}
-                    >
-                      <option value="">Tất cả trạng thái</option>
-                      {["Đang bán", "Hết hàng", "Ngừng kinh doanh"].map((s) => (
-                        <option key={s}>{s}</option>
-                      ))}
-                    </select>
-                    <div className="price-filter">
-                      <span>Khoảng giá</span>
-                      <input
-                        aria-label="Giá từ"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder="Từ"
-                        value={filters.minPrice}
-                        onChange={(e) => change("minPrice", e.target.value)}
-                      />
-                      <span>—</span>
-                      <input
-                        aria-label="Giá đến"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder="Đến"
-                        value={filters.maxPrice}
-                        onChange={(e) => change("maxPrice", e.target.value)}
-                      />
-                    </div>
-                    <button className="button filter-button" disabled={loading}>
-                      Áp dụng bộ lọc
-                      <Icon name="arrow" size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => {
-                        setFilters({
-                          search: "",
-                          category: "",
-                          type: "",
-                          status: "",
-                          sort: "TEN_ASC",
-                          minPrice: "",
-                          maxPrice: "",
-                        });
-                        setQuery("");
-                      }}
-                    >
-                      Đặt lại
-                    </button>
-                  </div>
-                </form>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>SẢN PHẨM</th>
-                        <th>DANH MỤC</th>
-                        <th>GIÁ BÁN</th>
-                        <th>KÍCH THƯỚC</th>
-                        <th>TRẠNG THÁI</th>
-                        <th className="right">THAO TÁC</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {products.map((p, i) => (
-                        <tr key={p.Ma_SP}>
-                          <td>
-                            <div className="product-cell">
-                              <div
-                                className={`product-art tone-${p.Loai_SP === "BANH_NGOT" ? "cake" : i % 3 === 0 ? "tea" : i % 3 === 1 ? "coffee" : "freeze"}`}
-                              >
-                                <Icon
-                                  name={
-                                    p.Loai_SP === "BANH_NGOT"
-                                      ? "cake"
-                                      : "coffee"
-                                  }
-                                  size={28}
-                                />
-                              </div>
-                              <div>
-                                <strong>{p.Ten_SP}</strong>
-                                <span>
-                                  {p.Ma_SP} <b>·</b>{" "}
-                                  {p.Loai_SP === "MON_NUOC"
-                                    ? "Món nước"
-                                    : "Bánh ngọt"}
-                                </span>
-                              </div>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="category-stack">
-                              {p.Danh_muc.map((c) => (
-                                <span key={c.Ma_danh_muc}>
-                                  {c.Ten_danh_muc}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td>
-                            <strong className="price">{money(p.Gia_tu)}</strong>
-                            {p.Gia_den > p.Gia_tu && (
-                              <span className="cell-note">
-                                đến {money(p.Gia_den)}
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            <div className="size-list">
-                              {p.Bang_gia.length ? (
-                                p.Bang_gia.map((s) => (
-                                  <span
-                                    key={s.Ten_size ?? s.Ma_size}
-                                    title={money(s.Gia_ban)}
-                                  >
-                                    {s.Ma_size}
-                                  </span>
-                                ))
-                              ) : (
-                                <span className="standard-size">
-                                  Tiêu chuẩn
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td>
-                            <Badge value={p.Trang_thai} />
-                          </td>
-                          <td>
-                            <button
-                              className="text-button"
-                              onClick={() => setTab("orders")}
-                            >
-                              Mở giỏ hàng
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {!products.length && (
-                  <Empty>
-                    {loading
-                      ? "Đang tải thực đơn..."
-                      : connected
-                        ? "Không tìm thấy sản phẩm phù hợp. Thử thay đổi bộ lọc."
-                        : "Thực đơn sẽ xuất hiện khi kết nối cơ sở dữ liệu thành công."}
-                  </Empty>
-                )}
-                <div className="table-footer">
-                  <span>
-                    {loading
-                      ? "Đang tải..."
-                      : `Hiển thị ${products.length} sản phẩm`}
-                  </span>
-                  <span>
-                    <span className="legend-dot" />
-                    Mỗi sản phẩm có thể thuộc nhiều danh mục
-                  </span>
-                </div>
-              </section>
-              <div className="bottom-note">
-                <Icon name="database" size={15} />
-                <span>
-                  Dữ liệu đồng bộ trực tiếp với cơ sở dữ liệu Highlands Coffee
-                </span>
-                <span>NHÓM 1 · CO2013</span>
-              </div>
-            </>
-          )}
-          {tab === "orders" && (
-            <Orders
-              connected={connected}
-              refresh={refresh}
-              onChanged={changed}
-            />
-          )}
-          {tab === "loyalty" && (
-            <Loyalty
-              connected={connected}
-              refresh={refresh}
-              lookups={lookups}
-              onChanged={changed}
-            />
-          )}
-          {tab === "reports" && (
-            <Reports connected={connected} lookups={lookups} />
-          )}
-        </main>
-        <footer className="page-footer">
-          <span>Highlands Coffee · Hệ thống quản lý vận hành</span>
-          <span>Bài tập lớn 2 · Hệ cơ sở dữ liệu</span>
-        </footer>
-      </div>
-    </div>
-  );
+  const current=orders.filter(o=>cart(o)&&o.Ma_CN===1).sort((a,b)=>b.Ma_HD-a.Ma_HD)[0];
+  const order=orders.find(o=>o.Ma_HD===selected)??current??orders[0];
+  const goCart=()=>{setSelected(current?.Ma_HD??null);setTab("orders");};
+  return <>
+    <div className="context"><div><span className="eyebrow">HIGHLANDS · KHÁCH HÀNG</span><h1>Xin chào, {customer.Ten}</h1><p><Icon name="coffee" size={15}/> {lookups.branches.find(b=>b.Ma_CN==="1")?.Ten_CN??"Chi nhánh #1"} <span>· Chi nhánh mặc định</span></p></div><div className="context-right"><span className="connection"><span/> MySQL đã kết nối</span><Button kind="secondary" onClick={()=>void initial()} disabled={busy||loading}><Icon name="refresh" size={16}/> Làm mới</Button></div></div>
+    <nav className="tabs" aria-label="Điều hướng">{tabs.map(t=><button className={tab===t.id?"active":""} key={t.id} onClick={()=>setTab(t.id)} disabled={busy}><Icon name={t.icon} size={19}/>{t.name}{t.id==="orders" && current && current.So_mon>0 && <span className="count">{current.So_mon}</span>}</button>)}</nav>
+    <Notice error message={error}/><Notice message={notice}/>
+    {loading ? <Empty>Đang tải dữ liệu khách hàng…</Empty> : <>
+      {tab==="menu"&&<Menu products={products} lookups={lookups} busy={busy} error={error} add={(p,body)=>mutate(()=>api<{message:string;Ma_HD:number}>("cart/items",json("POST",{customer:c,product:p.Ma_SP,...body})),r=>setSelected((r as {Ma_HD?:number}).Ma_HD??null))}/>}
+      {tab==="orders"&&<section className="orders-layout"><aside className="panel order-list"><h2>Hóa đơn của tôi</h2><p className="sub">Chọn một hóa đơn để xem chi tiết.</p>{current&&<button className="cart-link" onClick={goCart}>Giỏ hiện tại #{current.Ma_HD} <span>{money(current.Thanh_tien)}</span></button>}<OrderList orders={orders} selected={order?.Ma_HD} onSelect={setSelected} busy={busy}/></aside>{order?<OrderDetail key={`${order.Ma_HD}`} order={order} customer={c} lookups={lookups} revision={revision} busy={busy} mutate={mutate} error={error} onMenu={()=>setTab("menu")}/>:<div className="panel"><Empty>Chưa có hóa đơn. Chọn món để tạo giỏ hàng đầu tiên.</Empty><Button onClick={()=>setTab("menu")}>Xem thực đơn</Button></div>}</section>}
+      {tab==="loyalty"&&<LoyaltyPage customer={customer} lookups={lookups} data={loyalty} busy={busy} redeem={v=>mutate(()=>api("loyalty/redeem",json("POST",{customer:c,voucher:v})))}/>}
+      {tab==="account"&&<Account customer={customer} summary={summary} loyalty={loyalty} revision={revision}/>}
+    </>}
+    {tab==="menu"&&!loading&&<div className="cart-bar"><div><strong>{current?`${current.So_mon} món trong giỏ` : "Giỏ hàng của bạn"}</strong><span>{current?money(current.Thanh_tien):"Chọn món để bắt đầu"}</span></div><Button onClick={goCart} disabled={busy}>Xem hóa đơn <Icon name="arrow" size={17}/></Button></div>}
+  </>;
+}
+
+function Menu({products,lookups,busy,add,error}:{products:Product[];lookups:Lookups;busy:boolean;error:string;add:(p:Product,body:object)=>Promise<boolean>}){
+  const [category,setCategory]=useState(""),[search,setSearch]=useState(""),[product,setProduct]=useState<Product|null>(null);
+  const filtered=products.filter(p=>(!category||p.Danh_muc.some(d=>d.Ma_danh_muc===category))&&normalize(p.Ten_SP).includes(normalize(search)));
+  return <section><div className="section-head"><div><h2>Thực đơn hôm nay</h2><p className="sub">Chọn món yêu thích và tùy chỉnh theo khẩu vị.</p></div><input className="search" placeholder="Tìm tên món…" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="chips"><button className={!category?"active":""} onClick={()=>setCategory("")}>Tất cả</button>{lookups.categories.map(d=><button key={d.Ma_danh_muc} className={category===d.Ma_danh_muc?"active":""} onClick={()=>setCategory(d.Ma_danh_muc)}>{d.Ten_danh_muc}</button>)}</div>
+    {!filtered.length?<Empty>Không tìm thấy món phù hợp.</Empty>:<div className="product-grid">{filtered.map(p=><article className="product" key={p.Ma_SP}><button className={`product-art ${p.Loai_SP==="BANH_NGOT"?"cake":"drink"}`} onClick={()=>setProduct(p)} disabled={busy} aria-label={`Chọn ${p.Ten_SP}`}><Icon name={p.Loai_SP==="BANH_NGOT"?"cake":"coffee"} size={58}/><span>{p.Loai_SP==="BANH_NGOT"?"BAKERY":"HIGHLANDS"}</span></button><div className="product-body"><h3>{p.Ten_SP}</h3><p>{p.Mo_ta|| (p.Loai_SP==="BANH_NGOT"?"Bánh ngọt":"Đồ uống")}</p><div className="product-bottom"><strong>{p.Gia_tu!==p.Gia_den?"Từ ":""}{money(p.Gia_tu)}</strong><Button onClick={()=>setProduct(p)} disabled={busy} kind="add"><Icon name="plus" size={18}/> Thêm</Button></div></div></article>)}</div>}
+    {product&&<ProductDialog key={product.Ma_SP} product={product} toppings={lookups.toppings} busy={busy} error={error} onClose={()=>{if(!busy)setProduct(null);}} onAdd={async body=>{if(await add(product,body))setProduct(null);}}/>}
+  </section>;
+}
+function ProductDialog({product,toppings,busy,onClose,onAdd,error}:{product:Product;toppings:Lookups["toppings"];busy:boolean;error:string;onClose:()=>void;onAdd:(b:object)=>Promise<void>}){
+  const drink=product.Loai_SP==="MON_NUOC";
+  const [size,setSize]=useState(product.Bang_gia[0]?.Ma_size??""),[form,setForm]=useState("Đá"),[quantity,setQuantity]=useState("1"),[note,setNote]=useState(""),[selected,setSelected]=useState<Record<string,string>>({}),[local,setLocal]=useState("");
+  const price=drink?product.Bang_gia.find(p=>p.Ma_size===size)?.Gia_ban:product.Don_gia;
+  async function submit(e:FormEvent){e.preventDefault();setLocal("");if(drink&&!size){setLocal("Vui lòng chọn size hợp lệ.");return;} await onAdd({size:drink?size:null,form:drink?form:null,quantity,note,toppings:drink?Object.entries(selected).map(([id,quantity])=>({id,quantity})):[]});}
+  return <Modal title={product.Ten_SP} onClose={onClose}><form onSubmit={submit} className="stack"><p className="sub">{product.Mo_ta}</p><strong className="price">{price==null?"Chưa có giá":money(price)} <small>/ món, chưa gồm topping</small></strong>{drink&&<><div className="field"><span>Kích thước</span><div className="options">{product.Bang_gia.map(p=><label className={size===p.Ma_size?"chosen":""} key={p.Ma_size}><input type="radio" name="size" value={p.Ma_size} checked={size===p.Ma_size} onChange={()=>setSize(p.Ma_size)}/>{p.Ten_size} · {money(p.Gia_ban)}</label>)}</div></div><Field label="Dạng món"><select value={form} onChange={e=>setForm(e.target.value)}><option>Đá</option><option>Nóng</option></select></Field><div className="field"><span>Topping (số phần trên mỗi ly)</span>{toppings.map(t=><div className="topping-row" key={t.Ma_topping}><label><input type="checkbox" checked={t.Ma_topping in selected} onChange={e=>setSelected(old=>{const next={...old};if(e.target.checked)next[t.Ma_topping]="1";else delete next[t.Ma_topping];return next;})}/>{t.Ten_topping} <small>+{money(t.Don_gia)}</small></label>{t.Ma_topping in selected&&<input aria-label={`Số phần ${t.Ten_topping}`} type="number" min="1" max="99" required value={selected[t.Ma_topping]} onChange={e=>setSelected(old=>({...old,[t.Ma_topping]:e.target.value}))}/>}</div>)}</div></>}
+    <Field label="Số lượng"><input type="number" min="1" max="99" step="1" required value={quantity} onChange={e=>setQuantity(e.target.value)}/></Field><Field label="Ghi chú"><textarea maxLength={255} value={note} onChange={e=>setNote(e.target.value)} placeholder="Ít đường, ít đá…" rows={2}/></Field><Notice error message={local||error}/><p className="sub">Giá cuối cùng sẽ được MySQL tính khi thêm vào giỏ.</p><button className="btn primary wide" type="submit" disabled={busy||price==null}>{busy?"Đang thêm…":"Thêm vào giỏ hàng"}</button></form></Modal>;
+}
+function OrderList({orders,selected,onSelect,busy}:{orders:Order[];selected?:number;onSelect:(n:number)=>void;busy:boolean}){
+  const [filter,setFilter]=useState(""),[search,setSearch]=useState("");
+  const rows=orders.filter(o=>(!filter||o.Trang_thai===filter)&&String(o.Ma_HD).includes(search));
+  return <><input placeholder="Tìm mã hóa đơn…" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Lọc trạng thái hóa đơn" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Tất cả trạng thái</option>{["GIO_HANG","CHO_POS_XAC_NHAN","DANG_CHUAN_BI","HOAN_TAT","DA_HUY"].map(s=><option value={s} key={s}>{labels[s]}</option>)}</select><div className="order-scroll">{rows.map(o=><button key={o.Ma_HD} disabled={busy} className={`order-option ${selected===o.Ma_HD?"selected":""}`} onClick={()=>onSelect(o.Ma_HD)}><div><strong>#{o.Ma_HD}</strong><Status value={o.Trang_thai}/></div><div><span>{displayDate(o.Ngay_tao)} · {o.So_mon} món</span><b>{money(o.Thanh_tien)}</b></div><small>{o.Ten_CN}</small></button>)}{!rows.length&&<p className="sub">Không có hóa đơn phù hợp.</p>}</div></>;
+}
+
+type Mutate = (action:()=>Promise<{message?:string}>,after?:(result:{message?:string})=>void)=>Promise<boolean>;
+function OrderDetail({order,customer,lookups,revision,busy,mutate,onMenu,error}:{order:Order;customer:string;lookups:Lookups;revision:number;busy:boolean;mutate:Mutate;onMenu:()=>void;error:string}){
+  const [items,setItems]=useState<Item[]>([]),[loading,setLoading]=useState(true),[local,setLocal]=useState(""),[search,setSearch]=useState(""),[sort,setSort]=useState("name"),[editing,setEditing]=useState<Item|null>(null),[voucherOpen,setVoucherOpen]=useState(false),[payment,setPayment]=useState(order.Ma_PT==null?"":String(order.Ma_PT)),[status,setStatus]=useState("");
+  const endpoint=`orders/${order.Ma_HD}`,query=`customer=${customer}`, editable=cart(order), locked=terminal(order.Trang_thai);
+  useEffect(()=>{let alive=true;setLoading(true);setLocal("");api<Item[]>(`${endpoint}/items?${query}`).then(r=>{if(alive)setItems(r);}).catch(e=>{if(alive)setLocal(err(e));}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[endpoint,query,revision]);
+  useEffect(()=>{setPayment(order.Ma_PT==null?"":String(order.Ma_PT));setStatus("");},[order.Ma_PT,order.Trang_thai]);
+  const rows=items.filter(i=>normalize(i.Ten_SP).includes(normalize(search))).sort((a,b)=>sort==="price"?b.Thanh_tien-a.Thanh_tien:sort==="quantity"?b.So_luong-a.So_luong:a.Ten_SP.localeCompare(b.Ten_SP,"vi"));
+  const changeStatus=(next:string)=>{if(next==="DA_HUY"&&!window.confirm(`Hủy hóa đơn #${order.Ma_HD}? Không thể hoàn tác.`))return;if(next!=="DA_HUY"&&editable&&!window.confirm("Xác nhận gửi đơn? Sau khi gửi, bạn không thể chỉnh sửa món, voucher hoặc phương thức thanh toán."))return;void mutate(()=>api(`${endpoint}/status`,json("PATCH",{customer,status:next,payment:editable&&next!=="DA_HUY"?payment:null})));};
+  return <div className="order-detail stack"><section className="panel"><div className="section-head"><div><span className="eyebrow">CHI TIẾT HÓA ĐƠN</span><h2>Đơn #{order.Ma_HD}</h2><p className="sub">{displayDate(order.Ngay_tao)} · {order.Ten_CN}</p></div><Status value={order.Trang_thai}/></div><div className="filters"><input placeholder="Tìm tên món trong hóa đơn…" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Sắp xếp món" value={sort} onChange={e=>setSort(e.target.value)}><option value="name">Tên A–Z</option><option value="price">Thành tiền giảm dần</option><option value="quantity">Số lượng giảm dần</option></select></div><Notice error message={local}/>{loading?<Empty>Đang tải chi tiết…</Empty>:!rows.length?<Empty>{items.length?"Không tìm thấy món.":"Giỏ hàng chưa có món."}</Empty>:<div className="items">{rows.map(i=><article className="item" key={i.Ma_chi_tiet}><div className="item-icon"><Icon name={i.Ten_size?"coffee":"cake"} size={25}/></div><div className="item-info"><h3>{i.Ten_SP}</h3><p>{[i.Ten_size,i.Dang_mon,`SL: ${i.So_luong}`,`Đơn giá: ${money(i.Don_gia)}`].filter(Boolean).join(" · ")}</p>{i.Danh_sach_topping&&<p>Topping: {i.Danh_sach_topping}</p>}{i.Ghi_chu&&<p>Ghi chú: {i.Ghi_chu}</p>}</div><div className="item-end"><strong>{money(i.Thanh_tien)}</strong>{editable&&<div className="item-actions"><Button kind="plain" disabled={busy} onClick={()=>setEditing(i)}><Icon name="edit" size={15}/> Sửa</Button><Button kind="danger-plain" disabled={busy} onClick={()=>{if(window.confirm(`Xóa ${i.Ten_SP} khỏi giỏ hàng?`))void mutate(()=>api(`${endpoint}/items/${i.Ma_chi_tiet}?${query}`,{method:"DELETE"}));}}><Icon name="trash" size={15}/> Xóa</Button></div>}</div></article>)}</div>}{editable&&order.Ma_CN===1&&<Button kind="secondary" disabled={busy} onClick={onMenu}><Icon name="plus" size={18}/> Thêm món từ thực đơn</Button>}{editable&&order.Ma_CN!==1&&<p className="sub">Giỏ này thuộc chi nhánh khác. Món mới sẽ được thêm vào giỏ tại chi nhánh mặc định.</p>}{!editable&&<p className="sub lock-note">Đơn đã gửi hoặc kết thúc — chỉ xem chi tiết, không sửa/xóa món.</p>}</section>
+    <section className="panel"><div className="voucher-line"><div className="voucher-icon"><Icon name="loyalty" size={26}/></div><div><h3>Voucher ưu đãi</h3><p className="sub">{order.Ten_Voucher?`${order.Ten_Voucher} · #${order.Ma_VCCN}`:"Chưa áp dụng voucher"}</p></div>{editable&&<Button kind="secondary" disabled={busy} onClick={()=>setVoucherOpen(true)}>Chọn voucher</Button>}</div><div className="totals"><div><span>Tổng tiền món</span><b>{money(order.Tong_tien)}</b></div><div><span>Giảm giá</span><b className="green-text">−{money(order.So_tien_giam)}</b></div><div className="grand"><span>Thành tiền</span><strong>{money(order.Thanh_tien)}</strong></div>{order.Trang_thai==="HOAN_TAT"&&<div><span>Điểm đã nhận</span><b>+{order.Diem_tich_luy_nhan}</b></div>}</div></section>
+    <section className="panel pos"><div className="section-head"><div><span className="eyebrow">CHỈ DÙNG KHI DEMO BTL2</span><h2>Mô phỏng POS</h2><p className="sub">Chọn phương thức thanh toán và trạng thái. Không bắt buộc qua từng bước trung gian.</p></div></div><Field label="Phương thức thanh toán">{editable?<div className="inline-control"><select value={payment} disabled={busy} onChange={e=>setPayment(e.target.value)}><option value="">Chọn thanh toán</option>{lookups.payments.map(p=><option key={p.Ma_PT} value={p.Ma_PT}>{p.Ten_PT}</option>)}</select><Button kind="secondary" disabled={busy||!payment||payment===String(order.Ma_PT)} onClick={()=>void mutate(()=>api(`${endpoint}/payment`,json("PATCH",{customer,payment})))}>Lưu</Button></div>:<strong>{order.Ten_PT??"Chưa chọn"}</strong>}</Field>{!locked?<><Field label="Chuyển trạng thái"><select value={status} onChange={e=>setStatus(e.target.value)} disabled={busy}><option value="">Chọn trạng thái mới</option>{["CHO_POS_XAC_NHAN","DANG_CHUAN_BI","HOAN_TAT"].filter(s=>s!==order.Trang_thai).map(s=><option key={s} value={s}>{labels[s]}</option>)}</select></Field><div className="pos-actions"><Button kind="danger-outline" disabled={busy} onClick={()=>changeStatus("DA_HUY")}>Hủy đơn</Button><Button disabled={busy||!status||(editable&&!payment)||order.So_mon===0} onClick={()=>changeStatus(status)}>{busy?"Đang lưu…":"Xác nhận cập nhật"}</Button></div>{editable&&(!payment||order.So_mon===0)&&<p className="sub">Cần có món và phương thức thanh toán trước khi gửi đơn.</p>}</>:<p className="lock-note">Hóa đơn đã kết thúc, không thể cập nhật nữa.</p>}</section>
+    {editing&&<EditDialog item={editing} busy={busy} error={error} onClose={()=>{if(!busy)setEditing(null);}} onSave={async(quantity,note)=>{if(await mutate(()=>api(`${endpoint}/items/${editing.Ma_chi_tiet}`,json("PUT",{customer,quantity,note}))))setEditing(null);}}/>}
+    {voucherOpen&&editable&&<VoucherDialog endpoint={endpoint} customer={customer} order={order} busy={busy} error={error} onClose={()=>{if(!busy)setVoucherOpen(false);}} onSave={async voucher=>{if(await mutate(()=>api(`${endpoint}/voucher`,json("PATCH",{customer,voucher}))))setVoucherOpen(false);}}/>}
+  </div>;
+}
+function EditDialog({item,busy,error,onClose,onSave}:{item:Item;busy:boolean;error:string;onClose:()=>void;onSave:(quantity:string,note:string)=>Promise<void>}){
+  const [quantity,setQuantity]=useState(String(item.So_luong)),[note,setNote]=useState(item.Ghi_chu??"");
+  return <Modal title={`Sửa ${item.Ten_SP}`} onClose={onClose}><form className="stack" onSubmit={e=>{e.preventDefault();void onSave(quantity,note);}}><p className="sub">Chỉ sửa số lượng và ghi chú. Muốn đổi size hoặc topping, xóa món rồi thêm lại.</p><Field label="Số lượng"><input type="number" min="1" max="99" required step="1" value={quantity} onChange={e=>setQuantity(e.target.value)}/></Field><Field label="Ghi chú"><textarea value={note} maxLength={255} rows={3} onChange={e=>setNote(e.target.value)}/></Field><Notice error message={error}/><button className="btn primary" disabled={busy} type="submit">{busy?"Đang lưu…":"Lưu thay đổi"}</button></form></Modal>;
+}
+function VoucherDialog({endpoint,customer,order,busy,error,onClose,onSave}:{endpoint:string;customer:string;order:Order;busy:boolean;error:string;onClose:()=>void;onSave:(v:string|null)=>Promise<void>}){
+  const [data,setData]=useState<VoucherOptions|null>(null),[loading,setLoading]=useState(true),[local,setLocal]=useState(""),[selected,setSelected]=useState(order.Ma_VCCN==null?"":String(order.Ma_VCCN));
+  useEffect(()=>{let alive=true;api<VoucherOptions>(`${endpoint}/vouchers?customer=${customer}`).then(r=>{if(alive)setData(r);}).catch(e=>{if(alive)setLocal(err(e));}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[endpoint,customer]);
+  const valid=selected===""||!!data?.vouchers.some(v=>String(v.Ma_VCCN)===selected);
+  return <Modal title="Chọn voucher" onClose={onClose}><div className="stack"><Notice error message={local||error}/>{loading?<Empty>Đang kiểm tra voucher…</Empty>:data&&<><div className="stat-grid three"><div><span>Sở hữu</span><strong>{data.Tong_voucher_so_huu}</strong></div><div><span>Chưa dùng, còn hạn</span><strong>{data.available}</strong></div><div><span>Đủ điều kiện</span><strong>{data.So_voucher_du_dieu_kien}</strong></div></div><label className="voucher-choice"><input type="radio" name="voucher" checked={selected===""} onChange={()=>setSelected("")}/><div><b>Không sử dụng voucher</b></div></label>{data.vouchers.map(v=><label className="voucher-choice" key={v.Ma_VCCN}><input type="radio" name="voucher" checked={selected===String(v.Ma_VCCN)} onChange={()=>setSelected(String(v.Ma_VCCN))}/><div><b>{v.Ten_Voucher}{order.Ma_VCCN===v.Ma_VCCN?" · Đang áp dụng":""}</b><p>#{v.Ma_VCCN} · Đơn từ {money(v.Dieu_kien)} · HSD {displayDate(v.HSD)}</p><strong className="green-text">Giảm dự kiến {money(v.So_tien_giam_du_kien)}</strong></div></label>)}{!data.vouchers.length&&<p className="sub">Không có voucher đủ điều kiện cho hóa đơn này.</p>}{!valid&&<p className="lock-note">Voucher đang áp dụng không còn trong danh sách đủ điều kiện. Có thể chọn voucher khác hoặc bỏ voucher.</p>}<Button disabled={busy||!valid} onClick={()=>void onSave(selected||null)}>Xác nhận lựa chọn</Button></>}</div></Modal>;
+}
+function LoyaltyPage({customer,lookups,data,busy,redeem}:{customer:Customer;lookups:Lookups;data:Loyalty|null;busy:boolean;redeem:(v:string)=>Promise<boolean>}){
+  return <div className="stack"><div className="points-banner"><div><span>Điểm tích lũy của bạn</span><strong>{customer.Diem_tich_luy.toLocaleString("vi-VN")} điểm</strong></div><Icon name="loyalty" size={52}/></div><div className="loyalty-layout"><section className="panel"><h2>Ví voucher cá nhân</h2><p className="sub">Voucher được cấp hoặc đổi bằng điểm.</p>{!data?.vouchers.length?<Empty>Chưa có voucher cá nhân.</Empty>:<div className="voucher-list">{data.vouchers.map(v=><div className="wallet-card" key={v.Ma_VCCN}><div><strong>{v.Ten_Voucher}</strong><p className="sub">#{v.Ma_VCCN} · HSD {displayDate(v.HSD)}</p></div><Status value={v.Trang_thai}/></div>)}</div>}<p className="sub">Trạng thái lưu trong CSDL; điều kiện sử dụng và hạn được kiểm tra khi chọn voucher.</p></section><section className="panel"><h2>Đổi điểm lấy ưu đãi</h2><p className="sub">Điểm và voucher được cập nhật bởi SP_DoiVoucher.</p><div className="voucher-list">{lookups.vouchers.map(v=><div className="reward-card" key={v.Ma_Voucher}><div><strong>{v.Ten_Voucher}</strong><p className="sub">Giảm {v.Phan_tram_giam}% · Tối đa {money(v.Giam_toi_da)}</p><p className="sub">Đơn từ {money(v.Dieu_kien)} · Hiệu lực {v.Tgian_hieu_luc} ngày</p></div><Button kind="secondary" disabled={busy||customer.Diem_tich_luy<v.Diem_doi} onClick={()=>{if(window.confirm(`Đổi ${v.Diem_doi} điểm lấy ${v.Ten_Voucher}?`))void redeem(v.Ma_Voucher);}}>{v.Diem_doi} điểm</Button></div>)}</div></section></div></div>;
+}
+function Account({customer,summary,loyalty,revision}:{customer:Customer;summary:Summary|null;loyalty:Loyalty|null;revision:number}){
+  const [from,setFrom]=useState("2026-01-01"),[to,setTo]=useState(()=>new Date(Date.now()+7*3600000).toISOString().slice(0,10)),[minimum,setMinimum]=useState("1"),[rows,setRows]=useState<Purchase[]|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[resultRevision,setResultRevision]=useState(-1);
+  async function run(e:FormEvent){e.preventDefault();setBusy(true);setError("");try{const r=await api<Purchase[]>(`reports/purchases?${new URLSearchParams({customer:customer.Ma_KH,from,to,minQuantity:minimum})}`);setRows(r);setResultRevision(revision);}catch(e){setError(err(e));}finally{setBusy(false);}}
+  return <div className="stack"><section className="panel"><div className="section-head"><div><h2>{fullname(customer)}</h2><p className="sub">{customer.Hang_thanh_vien} · {customer.SDT} · {customer.Email}</p></div><Icon name="loyalty" size={32}/></div><div className="stat-grid three"><div><span>Điểm tích lũy</span><strong>{customer.Diem_tich_luy}</strong></div><div><span>Tổng chi tiêu</span><strong>{summary?money(summary.spending):"—"}</strong><small>FN_TongChiTieuKhachHang</small></div><div><span>Voucher chưa dùng, còn hạn</span><strong>{summary?.vouchers??"—"}</strong><small>FN_DemVoucherKhaDung</small></div></div></section><section className="panel"><h2>Thống kê món đã mua</h2><p className="sub">Chỉ tính hóa đơn hoàn tất. Tổng giá trị món là trước giảm voucher.</p><form className="report-filter" onSubmit={run}><Field label="Từ ngày"><input type="date" required value={from} onChange={e=>setFrom(e.target.value)}/></Field><Field label="Đến ngày"><input type="date" required value={to} onChange={e=>setTo(e.target.value)}/></Field><Field label="Số lượng tối thiểu"><input type="number" required min="1" step="1" value={minimum} onChange={e=>setMinimum(e.target.value)}/></Field><button className="btn primary" disabled={busy} type="submit">{busy?"Đang truy vấn…":"Thống kê"}</button></form><Notice error message={error}/>{rows&&resultRevision!==revision?<p className="sub">Dữ liệu đã thay đổi. Nhấn Thống kê để cập nhật.</p>:rows?rows.length?<div className="table-scroll"><table><thead><tr><th>Món</th><th>SL mua</th><th>Số đơn</th><th>Giá trị món</th><th>Gần nhất</th></tr></thead><tbody>{rows.map(r=><tr key={r.Ma_SP}><td>{r.Ten_SP}</td><td>{r.Tong_so_luong_mua}</td><td>{r.So_hoa_don}</td><td>{money(r.Tong_tien_mua)}</td><td>{displayDate(r.Lan_mua_gan_nhat)}</td></tr>)}</tbody></table></div>:<Empty>Không có món thỏa điều kiện thống kê.</Empty>:<p className="sub">Chọn khoảng ngày và nhấn Thống kê.</p>}</section><section className="panel"><h2>Lịch sử điểm</h2>{!loyalty?.history.length?<Empty>Chưa có giao dịch điểm.</Empty>:<div className="voucher-list">{loyalty.history.map(h=><div className="history-row" key={h.Ma_LS}><div><b>{h.Noi_dung}</b><p className="sub">{displayDate(h.Thoi_gian)}</p></div><strong className={h.Diem_thay_doi>0?"green-text":"red-text"}>{h.Diem_thay_doi>0?"+":""}{h.Diem_thay_doi} điểm</strong></div>)}</div>}</section></div>;
 }

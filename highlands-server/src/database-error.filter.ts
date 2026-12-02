@@ -19,6 +19,9 @@ export class DatabaseErrorFilter implements ExceptionFilter {
       status = 409;
       message =
         'Dữ liệu vi phạm liên kết hoặc miền giá trị. Kiểm tra danh mục, kích thước và lịch sử giao dịch.';
+    } else if ([1044, 1142, 1143, 1370].includes(number)) {
+      status = 503;
+      message = 'Tài khoản MySQL chưa đủ quyền. Chạy npm run db:update tại thư mục gốc.';
     } else if ([1205, 1213].includes(number)) {
       status = 409;
       message = 'Dữ liệu đang thay đổi đồng thời. Vui lòng thử lại thao tác.';

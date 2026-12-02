@@ -1,4 +1,4 @@
-﻿import {
+import {
   BadRequestException,
   Body,
   Controller,
@@ -10,7 +10,7 @@
   Put,
   Query,
 } from '@nestjs/common';
-import { DatabaseService } from './database.service';
+import { DatabaseService, SqlSession } from './database.service';
 import * as v from './validation';
 export function id(x: unknown): number {
   if (
@@ -44,6 +44,7 @@ export class HighlandsController {
       'KHACH_HANG',
       'VOUCHER',
       'PTTT',
+      'TOPPING',
     ];
     const names = [
       'categories',
@@ -52,6 +53,7 @@ export class HighlandsController {
       'customers',
       'vouchers',
       'payments',
+      'toppings',
     ];
     const rows = await Promise.all(
       tables.map((t) => this.db.query(`SELECT * FROM ${t}`)),
@@ -141,69 +143,107 @@ export class HighlandsController {
           (sort === 'GIA_DESC' ? -1 : 1),
     );
   }
-  @Get('orders') orders() {
+  private readonly branch = 1;
+  private async owned(sql: SqlSession, customer: number, order: number, cartOnly = false) {
+    const [row] = await sql.query('SELECT * FROM HOA_DON WHERE Ma_HD=? AND Ma_KH=? FOR UPDATE', [order, customer]);
+    if (!row) throw new BadRequestException('Hóa đơn không tồn tại hoặc không thuộc khách hàng này.');
+    if (cartOnly && row.Trang_thai !== 'GIO_HANG') throw new BadRequestException('Đơn đã gửi, không thể chỉnh sửa giỏ hàng.');
+    return row;
+  }
+  @Get('orders') orders(@Query() q: Record<string, unknown>) {
     return this.db.query(
-      "SELECT h.*,h.Tong_tien-h.So_tien_giam Thanh_tien,CONCAT(k.Ho,' ',k.Ten) Ten_KH,c.Ten_CN FROM HOA_DON h JOIN KHACH_HANG k ON k.Ma_KH=h.Ma_KH JOIN CHI_NHANH c ON c.Ma_CN=h.Ma_CN ORDER BY h.Ngay_tao DESC,h.Ma_HD DESC LIMIT 200",
+      `SELECT h.*,h.Tong_tien-h.So_tien_giam Thanh_tien,CONCAT(k.Ho,' ',k.Ten) Ten_KH,c.Ten_CN,
+       p.Ten_PT,v.Ten_Voucher,(SELECT COALESCE(SUM(ct.So_luong),0) FROM CHI_TIET_HOA_DON ct WHERE ct.Ma_HD=h.Ma_HD) So_mon
+       FROM HOA_DON h JOIN KHACH_HANG k ON k.Ma_KH=h.Ma_KH JOIN CHI_NHANH c ON c.Ma_CN=h.Ma_CN
+       LEFT JOIN PTTT p ON p.Ma_PT=h.Ma_PT LEFT JOIN VOUCHER_CA_NHAN vc ON vc.Ma_VCCN=h.Ma_VCCN
+       LEFT JOIN VOUCHER v ON v.Ma_Voucher=vc.Ma_Voucher WHERE h.Ma_KH=? ORDER BY h.Ngay_tao DESC,h.Ma_HD DESC`, [id(q.customer)],
     );
   }
-  @Get('orders/:order/items') items(
-    @Param('order') order: string,
-    @Query() q: Record<string, unknown>,
-  ) {
+  @Get('orders/:order/items') items(@Param('order') order: string, @Query() q: Record<string, unknown>) {
     return this.db.call('SP_XemChiTietGioHang', [id(q.customer), id(order)]);
   }
-  @Post('orders/:order/items') async add(
-    @Param('order') order: string,
-    @Body() b: Record<string, unknown>,
-  ) {
-    const rows = await this.db.call('SP_ThemMon', [
-      id(order),
-      id(b.customer),
-      id(b.product),
-      opt(b.size),
-      b.form ? v.choice(b.form, 'Dạng món', ['Đá', 'Nóng']) : null,
-      id(b.quantity),
-      v.text(b.note, 'Ghi chú', 255),
-    ]);
-    return { message: 'Đã thêm món. Trigger đã tính lại tiền.', ...rows[0] };
+  @Post('cart/items') async add(@Body() b: Record<string, unknown>) {
+    const customer = id(b.customer), product = id(b.product), size = opt(b.size), quantity = id(b.quantity);
+    const form = b.form ? v.choice(b.form, 'Dạng món', ['Đá', 'Nóng']) : null;
+    const note = v.text(b.note, 'Ghi chú', 255);
+    if (b.toppings != null && !Array.isArray(b.toppings)) throw new BadRequestException('Danh sách topping không hợp lệ.');
+    const toppings = (b.toppings ?? []) as unknown[];
+    const selected = toppings.map(t => {
+      if (!t || typeof t !== 'object') throw new BadRequestException('Topping không hợp lệ.');
+      const item = t as Record<string, unknown>;
+      return { id: id(item.id), quantity: id(item.quantity) };
+    });
+    if (new Set(selected.map(t => t.id)).size !== selected.length) throw new BadRequestException('Topping bị trùng.');
+    return this.db.transaction(customer, async sql => {
+      if (!(await sql.query('SELECT Ma_KH FROM KHACH_HANG WHERE Ma_KH=?', [customer])).length) throw new BadRequestException('Khách hàng không tồn tại.');
+      const [p] = await sql.query('SELECT Loai_SP,Trang_thai FROM SAN_PHAM WHERE Ma_SP=?', [product]);
+      if (!p || p.Trang_thai !== 'Đang bán') throw new BadRequestException('Sản phẩm không còn bán.');
+      if (p.Loai_SP === 'BANH_NGOT' && (size || form || selected.length)) throw new BadRequestException('Bánh không có size, dạng món hoặc topping.');
+      if (p.Loai_SP === 'MON_NUOC' && (!size || !form)) throw new BadRequestException('Vui lòng chọn size và dạng món.');
+      const carts = await sql.query("SELECT Ma_HD FROM HOA_DON WHERE Ma_KH=? AND Ma_CN=? AND Trang_thai='GIO_HANG' ORDER BY Ma_HD DESC FOR UPDATE", [customer, this.branch]);
+      // If legacy data has several carts, reuse the newest at this branch; all remain visible in history.
+      const order = carts.length ? Number(carts[0].Ma_HD) : (await sql.write('INSERT INTO HOA_DON (Ma_KH,Ma_CN) VALUES (?,?)', [customer,this.branch])).insertId;
+      const [result] = await sql.call('SP_ThemMon', [order,customer,product,size,form,quantity,note]);
+      const item = id(result?.MA_CHI_TIET);
+      for (const t of selected) await sql.write('INSERT INTO CHON_TOPPING (Ma_HD,Ma_chi_tiet,Ma_topping,So_luong,Don_gia) VALUES (?,?,?,?,0)', [order,item,t.id,t.quantity]);
+      return { message: 'Đã thêm món vào giỏ hàng.', Ma_HD: order, Ma_chi_tiet: item };
+    });
   }
-  @Put('orders/:order/items/:item') async edit(
-    @Param('order') order: string,
-    @Param('item') item: string,
-    @Body() b: Record<string, unknown>,
-  ) {
-    await this.db.call('SP_SuaMon', [
-      id(order),
-      id(b.customer),
-      id(item),
-      id(b.quantity),
-      v.text(b.note, 'Ghi chú', 255),
-    ]);
-    return { message: 'Đã cập nhật món.' };
+  @Put('orders/:order/items/:item') async edit(@Param('order') order: string, @Param('item') item: string, @Body() b: Record<string, unknown>) {
+    const c = id(b.customer), o = id(order), i = id(item), quantity = id(b.quantity), note = v.text(b.note, 'Ghi chú', 255);
+    return this.db.transaction(c, async sql => {
+      await this.owned(sql,c,o,true);
+      await sql.call('SP_SuaMon', [o,c,i,quantity,note]);
+      return { message: 'Đã cập nhật món.' };
+    });
   }
-  @Delete('orders/:order/items/:item') async remove(
-    @Param('order') order: string,
-    @Param('item') item: string,
-    @Query() q: Record<string, unknown>,
-  ) {
-    await this.db.call('SP_XoaMon', [id(order), id(q.customer), id(item)]);
-    return { message: 'Đã xóa món khỏi giỏ hàng.' };
+  @Delete('orders/:order/items/:item') async remove(@Param('order') order: string, @Param('item') item: string, @Query() q: Record<string, unknown>) {
+    const c = id(q.customer), o = id(order), i = id(item);
+    return this.db.transaction(c, async sql => {
+      await this.owned(sql,c,o,true);
+      await sql.call('SP_XoaMon', [o,c,i]);
+      return { message: 'Đã xóa món khỏi giỏ hàng.' };
+    });
   }
-  @Patch('orders/:order/status') async status(
-    @Param('order') order: string,
-    @Body() b: Record<string, unknown>,
-  ) {
-    await this.db.call('SP_AppChuyenTrangThai', [
-      id(order),
-      v.choice(b.status, 'Trạng thái', [
-        'CHO_POS_XAC_NHAN',
-        'DANG_CHUAN_BI',
-        'HOAN_TAT',
-        'DA_HUY',
-      ]),
-      opt(b.payment),
-    ]);
-    return { message: 'Đã cập nhật trạng thái hóa đơn.' };
+  @Get('orders/:order/vouchers') async vouchers(@Param('order') order: string, @Query() q: Record<string, unknown>) {
+    const c = id(q.customer), o = id(order);
+    return this.db.transaction(c, async sql => {
+      const row = await this.owned(sql,c,o,true);
+      const [summary, vouchers] = await sql.callSets('SP_XemVoucherCoTheDung',[c,o]);
+      if (!summary?.length || !vouchers) throw new BadRequestException('Hãy chạy npm run db:update để cập nhật procedure voucher.');
+      const [available] = await sql.query('SELECT FN_DemVoucherKhaDung(?) AS n',[c]);
+      return { ...summary[0], available: available.n, vouchers, selected: row.Ma_VCCN };
+    });
+  }
+  @Patch('orders/:order/voucher') async voucher(@Param('order') order: string, @Body() b: Record<string, unknown>) {
+    const c = id(b.customer), o = id(order), voucher = opt(b.voucher);
+    return this.db.transaction(c, async sql => {
+      await this.owned(sql,c,o,true);
+      if (voucher !== null) {
+        const [, list] = await sql.callSets('SP_XemVoucherCoTheDung',[c,o]);
+        if (!list?.some(row => Number(row.Ma_VCCN) === voucher)) throw new BadRequestException('Voucher không đủ điều kiện cho hóa đơn này.');
+      }
+      await sql.write('UPDATE HOA_DON SET Ma_VCCN=? WHERE Ma_HD=? AND Ma_KH=?',[voucher,o,c]);
+      return { message: voucher === null ? 'Đã bỏ voucher.' : 'Đã áp dụng voucher.' };
+    });
+  }
+  @Patch('orders/:order/payment') async payment(@Param('order') order: string, @Body() b: Record<string, unknown>) {
+    const c = id(b.customer), o = id(order), payment = id(b.payment);
+    return this.db.transaction(c, async sql => {
+      await this.owned(sql,c,o,true);
+      await sql.write('UPDATE HOA_DON SET Ma_PT=? WHERE Ma_HD=? AND Ma_KH=?',[payment,o,c]);
+      return { message: 'Đã lưu phương thức thanh toán.' };
+    });
+  }
+  @Patch('orders/:order/status') async status(@Param('order') order: string, @Body() b: Record<string, unknown>) {
+    const c = id(b.customer), o = id(order), status = v.choice(b.status,'Trạng thái',['CHO_POS_XAC_NHAN','DANG_CHUAN_BI','HOAN_TAT','DA_HUY']), payment = opt(b.payment);
+    return this.db.transaction(c, async sql => {
+      const row = await this.owned(sql,c,o);
+      if (['HOAN_TAT','DA_HUY'].includes(String(row.Trang_thai))) throw new BadRequestException('Hóa đơn đã kết thúc.');
+      if (row.Trang_thai !== 'GIO_HANG' && payment !== null && Number(row.Ma_PT) !== payment) throw new BadRequestException('Không đổi phương thức thanh toán sau khi gửi đơn.');
+      await sql.call('SP_AppChuyenTrangThai',[o,status,status === 'DA_HUY' ? null : payment]);
+      return { message: 'Đã cập nhật trạng thái hóa đơn.' };
+    });
   }
   @Get('reports/purchases') purchases(@Query() q: Record<string, unknown>) {
     const [from, to] = v.range(q.from, q.to);

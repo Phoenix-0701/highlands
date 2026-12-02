@@ -1,84 +1,8 @@
-﻿import fs from "node:fs/promises";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { mysql, config, root } from "./mysql.mjs";
-// Supports DELIMITER, quoted strings, and inline SQL comments.
-export function statements(source) {
-  let delimiter = ";",
-    buffer = "",
-    quote = null,
-    lineComment = false,
-    block = false;
-  const out = [];
-  for (let i = 0; i < source.length; i++) {
-    if (
-      !quote &&
-      !block &&
-      !lineComment &&
-      (i === 0 || source[i - 1] === "\n")
-    ) {
-      const m = source.slice(i).match(/^\s*DELIMITER\s+(\S+)[^\n]*\n/i);
-      if (m) {
-        delimiter = m[1];
-        i += m[0].length - 1;
-        continue;
-      }
-    }
-    const c = source[i],
-      n = source[i + 1];
-    if (lineComment) {
-      if (c === "\n") {
-        lineComment = false;
-        buffer += "\n";
-      }
-      continue;
-    }
-    if (block) {
-      if (c === "*" && n === "/") {
-        block = false;
-        i++;
-        buffer += " ";
-      }
-      continue;
-    }
-    if (quote) {
-      buffer += c;
-      if (c === "\\" && n) {
-        buffer += n;
-        i++;
-      } else if (c === quote) {
-        if (n === quote) {
-          buffer += n;
-          i++;
-        } else quote = null;
-      }
-      continue;
-    }
-    if (c === "-" && n === "-" && /\s/.test(source[i + 2] ?? "")) {
-      lineComment = true;
-      i++;
-      continue;
-    }
-    if (c === "#") {
-      lineComment = true;
-      continue;
-    }
-    if (c === "/" && n === "*") {
-      block = true;
-      i++;
-      continue;
-    }
-    if (source.startsWith(delimiter, i)) {
-      if (buffer.trim()) out.push(buffer.trim());
-      buffer = "";
-      i += delimiter.length - 1;
-      continue;
-    }
-    if (["\x27", "\x22", "`"].includes(c)) quote = c;
-    buffer += c;
-  }
-  if (buffer.trim()) throw new Error("SQL thiếu delimiter kết thúc.");
-  return out;
-}
+import { statements } from "./sql-statements.mjs";
+export { statements };
 export async function apply(db, file) {
   let i = 0;
   for (const sql of statements(await fs.readFile(file, "utf8"))) {
@@ -100,6 +24,9 @@ export async function provision(db) {
     process.env.DB_PASSWORD,
   ]);
   await db.query(`GRANT SELECT ON Highland_coffee.* TO ${account}`);
+  await db.query(`GRANT INSERT (Ma_KH, Ma_CN) ON Highland_coffee.HOA_DON TO ${account}`);
+  await db.query(`GRANT UPDATE (Ma_VCCN, Ma_PT) ON Highland_coffee.HOA_DON TO ${account}`);
+  await db.query(`GRANT INSERT (Ma_HD, Ma_chi_tiet, Ma_topping, So_luong, Don_gia) ON Highland_coffee.CHON_TOPPING TO ${account}`);
   for (const name of [
     "SP_ThemMon",
     "SP_SuaMon",
@@ -199,7 +126,6 @@ async function main() {
       JSON.stringify(snapshot, null, 2),
     );
     await apply(db, path.join(root, "database/demo.sql"));
-    await apply(db, path.join(root, "database/app-support.sql"));
     await provision(db);
     const [counts] = await db.query(
       "SELECT TABLE_NAME name FROM information_schema.tables WHERE table_schema='Highland_coffee'",

@@ -8,12 +8,13 @@
     "db:init": "node scripts/import-demo.mjs",
     "db:update": "node scripts/database.mjs update",
     "db:check": "node docs/testing/check-demo.mjs",
-    "test:db:fresh": "node docs/testing/check-demo.mjs --fresh",
     "test:integration": "node docs/testing/check-api.mjs",
     "dev": "node scripts/dev.mjs",
     "build": "npm --prefix highlands-server run build && npm --prefix highlands-client run build",
     "test": "npm --prefix highlands-server test -- --runInBand",
-    "db:import-demo": "node scripts/import-demo.mjs"
+    "db:import-demo": "node scripts/import-demo.mjs",
+    "test:controller": "node docs/testing/check-controller-mock.cjs",
+    "test:sql-update": "node docs/testing/check-sql-update.mjs"
   },
   "engines": {
     "node": ">=24"
